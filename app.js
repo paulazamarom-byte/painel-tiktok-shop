@@ -2836,10 +2836,10 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
         </div>
         <div class="card lv-imp" data-imp="historico">
           <div class="card-topo"><span class="lv-num">2</span><h2>Histórico de LIVE</h2></div>
-          <p class="lv-oque">O histórico das suas lives. <b>Use para trazer lives mais antigas</b> e completar o que não veio no Desempenho.</p>
+          <p class="lv-oque">Traz as mesmas informações, live por live. <b>Use para trazer lives mais antigas</b> ou um período que ficou de fora do Desempenho.</p>
           <ol class="lv-passos">
             <li>No TikTok, na parte de <b>LIVE</b>, toque em <b>Exportar</b> e escolha <b>Histórico de LIVE</b>.</li>
-            <li>Escolha o período e baixe o arquivo.</li>
+            <li>Escolha o período e baixe. O arquivo também começa com <code>Creator-Live-Performance</code>.</li>
             <li>Clique no botão abaixo e escolha esse arquivo.</li>
           </ol>
           <label class="btn sec lv-btn-arq" for="livesHist"><svg class="i" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Importar Histórico de LIVE</label>
