@@ -893,3 +893,48 @@ tr.linha-clica { cursor: pointer; } tr.linha-clica:hover td { background: var(--
   .av-acoes { grid-column: 2; flex-direction: row; gap: 14px; }
 }
 @media (min-width: 901px) { .conteudo .cabeca { padding-right: 56px; } }
+
+/* ============ ABA LIVES ============ */
+.tela-lives { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.lives-filtro { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.lives-filtro .inp { width: auto; min-width: 180px; }
+.canal-barra { display: flex; height: 14px; border-radius: 999px; overflow: hidden; background: var(--tint); margin: 6px 0 14px; }
+.canal-barra span { display: block; height: 100%; }
+.canal-ponto { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
+.c-live { background: var(--ouro, #D47796); }
+.c-video { background: var(--cafe, #A34466); }
+.c-outro { background: var(--muted, #999); opacity: .55; }
+tr.live-linha { cursor: pointer; }
+tr.live-linha:hover td { background: var(--tint); }
+tr.live-aberta td { background: var(--tint2, var(--tint)); }
+.live-detalhe td { background: var(--card); }
+.live-metricas { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 18px; margin: 6px 0 14px; }
+.live-metricas div { display: flex; flex-direction: column; }
+.live-metricas small { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 700; }
+.live-metricas b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.live-obs { width: 100%; min-height: 64px; resize: vertical; }
+.funil { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.funil div { padding: 12px; border-radius: 12px; background: var(--tint); }
+.funil small { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 700; }
+.funil b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.funil em { font-style: normal; font-size: 12px; color: var(--muted); }
+.melhor td { font-weight: 700; }
+/* Gráficos */
+.lv-graf { width: 100%; height: auto; display: block; overflow: visible; }
+.lv-graf .lv-eixo { font-size: 11px; fill: var(--muted); }
+.lv-graf .lv-linha { stroke: var(--linha); stroke-width: 1; }
+.lv-graf .lv-media { stroke: var(--cafe); stroke-width: 1.5; stroke-dasharray: 5 4; opacity: .7; }
+.barra-live { fill: var(--ouro); cursor: pointer; transition: opacity .15s; }
+.barra-live:hover, .barra-live.sel { fill: var(--cafe); }
+.ponto-live { fill: var(--ouro); fill-opacity: .55; stroke: var(--cafe); stroke-width: 1; cursor: pointer; }
+.ponto-live:hover, .ponto-live.sel { fill: var(--cafe); fill-opacity: .9; }
+.tabela-calor { table-layout: fixed; }
+.tabela-calor { min-width: 420px; }
+.tabela-calor th { text-align: center; padding: 6px 2px; font-size: 10px; letter-spacing: 0; text-transform: none; white-space: nowrap; }
+.tabela-calor thead th:first-child, .tabela-calor tbody th { width: 44px; }
+.tabela-calor tbody th { text-align: left; }
+td.calor { text-align: center; font-size: 11.5px; font-weight: 700; padding: 10px 2px; border: 2px solid var(--card); border-radius: 8px; cursor: pointer; font-variant-numeric: tabular-nums; }
+td.calor.vazio-c { background: var(--tint); cursor: default; }
+td.calor.ativo { outline: 2px solid var(--cafe); outline-offset: -2px; }
+.lv-dica { position: fixed; z-index: 95; pointer-events: none; white-space: pre-line; background: var(--cafe); color: var(--sobre, #fff); padding: 8px 11px; border-radius: 10px; font-size: 12.5px; line-height: 1.45; max-width: 280px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+@media (max-width: 640px) { .funil { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

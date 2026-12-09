@@ -346,6 +346,9 @@
       async novaAmostra(a) { return ok(await sb.from("amostras").insert({ ...a, user_id: uid }).select("*").single()); },
       async mudarAmostra(id, p) { ok(await sb.from("amostras").update(p).eq("id", id)); },
       async apagarAmostra(id) { ok(await sb.from("amostras").delete().eq("id", id)); },
+      async lives() { return ok(await sb.from("lives").select("room_id,titulo,inicio,fim,duracao_min,gmv,pedidos,dados,obs").order("inicio", { ascending: false }).limit(5000)); },
+      async gravarLives(l) { for (let i = 0; i < l.length; i += 500) ok(await sb.from("lives").upsert(l.slice(i, i + 500).map((x) => ({ ...x, user_id: uid })), { onConflict: "user_id,room_id" })); },
+      async mudarLive(room, p) { ok(await sb.from("lives").update(p).eq("room_id", room)); },
       async referencias() { return ok(await sb.from("referencias").select("*").order("criado_em", { ascending: false })); },
       async salvarReferencia(r) { const x = { id: r.id, link: r.link || "", autor: r.autor || "", texto: r.texto || "", copy: r.copy || "", criado_em: r.criado_em, user_id: uid };
         if (r.produto || r.gravado_em || r.temExtra) { x.produto = r.produto || null; x.gravado_em = r.gravado_em || null; }   // colunas novas: só manda quando usa (banco antigo continua salvando)
@@ -463,6 +466,9 @@
       async novaAmostra(a) { const x = { ...a, id: B.id++ }; B.amostras.unshift(x); return clone(x); },
       async mudarAmostra(id, p) { Object.assign(B.amostras.find((a) => a.id === id) || {}, p); },
       async apagarAmostra(id) { B.amostras = B.amostras.filter((a) => a.id !== id); },
+      async lives() { return clone(B.lives || []); },
+      async gravarLives(l) { B.lives = B.lives || []; l.forEach((x) => { const i = B.lives.findIndex((y) => y.room_id === x.room_id); if (i > -1) B.lives[i] = { ...B.lives[i], ...clone(x) }; else B.lives.unshift(clone(x)); }); },
+      async mudarLive(room, p) { Object.assign((B.lives || []).find((x) => x.room_id === room) || {}, p); },
       async referencias() { return clone(B.refs); },
       async notificacoes() { return clone(B.notifs || []); },
       async novasNotificacoes(l) { B.notifs = B.notifs || []; const out = []; l.forEach((x) => { if (B.notifs.some((y) => y.chave === x.chave)) return; const n = { id: B.id++, criado_em: new Date().toISOString(), lida_em: null, arquivada_em: null, resolvida_em: null, dados: {}, ...clone(x) }; B.notifs.unshift(n); out.push(clone(n)); }); return out; },
@@ -1177,9 +1183,10 @@
     criar: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
     referencias: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 13h8"/>',
     importar: '<path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+    lives: '<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10.5l5-3v9l-5-3"/><circle cx="7.5" cy="10" r="1.2"/>',
     avisos: '<path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>'
   };
-  const TELAS = [["hoje", "Hoje"], ["avisos", "Avisos"], ["resultados", "Resultados"], ["pedidos", "Pedidos"], ["produtos", "Produtos"], ["videos", "Vídeos"], ["criar", "Criar"], ["referencias", "Referências"], ["amostras", "Amostras"], ["importar", "Importar"]];
+  const TELAS = [["hoje", "Hoje"], ["avisos", "Avisos"], ["resultados", "Resultados"], ["pedidos", "Pedidos"], ["produtos", "Produtos"], ["videos", "Vídeos"], ["criar", "Criar"], ["referencias", "Referências"], ["amostras", "Amostras"], ["lives", "Lives"], ["importar", "Importar"]];
   const NOMES = Object.fromEntries([...TELAS, ["perfil", "Meu perfil"]]);
 
   function montarMenu() {
@@ -2466,7 +2473,420 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
     } finally { botao.disabled = false; botao.textContent = "Gerar com o Claude"; }
   }
 
-  const DESENHOS = { pedidos: telaPedidos, criar: telaCriar, referencias: telaPastas, hoje: telaHoje, resultados: telaResultados, produtos: telaProdutos, videos: telaVideos, amostras: telaAmostras, importar: telaImportar, perfil: telaPerfil, avisos: telaAvisos };
+  /* =============================================================
+     LIVES
+     - Importa a planilha "Creator LIVE Performance" do TikTok (uma linha por live)
+     - LIVE x Vídeo x Vitrine e produtos vendidos em live (do extrato de pedidos de afiliado)
+     - Avalia cada live (vendas por hora contra a média), gráficos interativos e quando a live vende mais
+     ============================================================= */
+  const telaLives = (() => {
+  let el = null;
+  const L = { lives: null, pedidos: [], periodo: "", ordem: "data", aberta: null, semTabela: false, metrica: "gmv", filtro: null };
+
+  /* ---------- Formatação ---------- */
+  const fBRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+  const real = (v) => fBRL.format(+v || 0);
+  const num = (v, d = 0) => (+v || 0).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pct = (v, d = 1) => `${num(v, d)}%`;
+  const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+  const SEMANA = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+  const nomeMes = (k) => `${MESES[+k.slice(5, 7) - 1]} de ${k.slice(0, 4)}`;
+  const horas = (min) => { min = Math.round(+min || 0); const h = Math.floor(min / 60), m = min % 60; return h ? `${h}h${String(m).padStart(2, "0")}` : `${m}min`; };
+  const dataHora = (iso) => { if (!iso) return "—"; const d = new Date(iso); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")} ${SEMANA[d.getDay()].slice(0, 3).toLowerCase()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  const selo = (atual, antes) => { if (!antes) return ""; const v = (atual - antes) / antes * 100; return `<span class="selo ${v >= 0 ? "sobe" : "desce"}">${v >= 0 ? "▲" : "▼"} ${pct(Math.abs(v), 0)} vs. mês anterior</span>`; };
+
+  /* ---------- Canal de cada pedido ---------- */
+  const canal = (t) => (/live/i.test(t || "") ? "live" : /v[ií]deo|video/i.test(t || "") ? "video" : "outro");
+  const NOME_CANAL = { live: "LIVE", video: "Vídeo", outro: "Vitrine e outros" };
+  const pedidoValido = (s) => s === "Liquidado" || s === "Pendente";
+
+  /* ---------- Colunas da planilha do TikTok (pelo título em inglês, como vem no arquivo) ---------- */
+  const COLUNAS = {
+    "Room ID": ["room_id", "txt"], "Room Title": ["titulo", "txt"], "Start Time": ["inicio", "data"], "End Time": ["fim", "data"], "Duration": ["duracao", "txt"],
+    "Attributed GMV": ["gmv", "num"], "Attributed items sold": ["itens", "num"], "Attributed orders": ["pedidos", "num"], "Attributed SKU orders": ["pedidos_sku", "num"],
+    "Customers": ["clientes", "num"], "AOV": ["aov", "num"], "Views": ["views", "num"], "Impressions": ["impressoes", "num"], "Impressions Per Hour": ["impressoes_hora", "num"],
+    "GMV per hour": ["gmv_hora", "num"], "Show GPM": ["show_gpm", "num"], "Watch GPM": ["watch_gpm", "num"], "Avg. viewing duration per view": ["tempo_view", "num"],
+    "Avg. viewing duration": ["tempo_medio", "num"], "Tap through rate": ["tap_through", "num"], "LIVE CTR": ["live_ctr", "num"], "Product Impressions": ["prod_impressoes", "num"],
+    "Product clicks": ["prod_cliques", "num"], "CTR": ["ctr", "num"], "CTOR": ["ctor", "num"], "CTOR (SKU orders)": ["ctor_sku", "num"], "SKU order rate": ["taxa_pedido_sku", "num"],
+    "New followers": ["seguidores", "num"], "Follow rate": ["taxa_follow", "num"], "Comments": ["comentarios", "num"], "Comment rate": ["taxa_comentario", "num"],
+    "Shares": ["compartilhamentos", "num"], "Share rate": ["taxa_share", "num"], "Likes": ["curtidas", "num"], "Like rate": ["taxa_like", "num"]
+  };
+  // O que aparece no detalhe de cada live: [chave, nome, formato]
+  const DETALHE = [
+    ["gmv", "Vendas (GMV)", "real"], ["gmv_hora", "Vendas por hora", "real"], ["pedidos", "Pedidos", "num"], ["itens", "Itens vendidos", "num"], ["clientes", "Clientes", "num"],
+    ["aov", "Ticket médio", "real"], ["views", "Visualizações", "num"], ["impressoes", "Impressões (vezes que a live apareceu)", "num"], ["impressoes_hora", "Impressões por hora", "num"],
+    ["tap_through", "Taxa de entrada (quem viu e entrou)", "pct"], ["tempo_medio", "Tempo médio assistindo", "seg"], ["watch_gpm", "GPM (vendas a cada mil impressões)", "real"],
+    ["live_ctr", "CTR da live", "pct"], ["prod_impressoes", "Produto mostrado (impressões)", "num"], ["prod_cliques", "Cliques no produto", "num"], ["ctr", "CTR do produto", "pct"],
+    ["ctor", "Conversão do clique em pedido", "pct"], ["seguidores", "Novos seguidores", "num"], ["taxa_follow", "Taxa de seguir", "pct"], ["comentarios", "Comentários", "num"],
+    ["compartilhamentos", "Compartilhamentos", "num"], ["curtidas", "Curtidas", "num"]
+  ];
+  const fmt = (v, f) => (v == null || v === "" ? "—" : f === "real" ? real(v) : f === "pct" ? pct(v, 2) : f === "seg" ? `${num(v, 0)} s` : num(v, 0));
+
+  function lerNumero(v) {
+    if (typeof v === "number") return v;
+    const s = String(v == null ? "" : v).trim(); if (!s || s === "-" || s === "--") return null;
+    const n = parseFloat(s.replace(/[^0-9.,-]/g, "").replace(/,/g, ""));   // o TikTok manda "R$ 3,329.03" e "8.94%"
+    return Number.isFinite(n) ? n : null;
+  }
+  function lerData(v) {
+    if (v instanceof Date) { const p = (n) => String(n).padStart(2, "0"); return `${v.getFullYear()}-${p(v.getMonth() + 1)}-${p(v.getDate())}T${p(v.getHours())}:${p(v.getMinutes())}:${p(v.getSeconds())}`; }
+    const m = String(v || "").trim().match(/^(\d{4})[-/](\d{2})[-/](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+    return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] || "00"}` : null;
+  }
+  const minutosDoTexto = (t) => { const m = String(t || "").match(/(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?/i); return m && (m[1] || m[2]) ? (+m[1] || 0) * 60 + (+m[2] || 0) : null; };
+
+  let leitor = null;
+  function carregarLeitor() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (!leitor) leitor = new Promise((ok, falha) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"; s.onload = () => ok(window.XLSX); s.onerror = () => { leitor = null; falha(new Error("Não consegui abrir o leitor de planilhas. Confira a internet e tente de novo.")); }; document.head.appendChild(s); });
+    return leitor;
+  }
+
+  // Lê o arquivo e devolve as lives prontas para salvar
+  async function lerPlanilha(arq) {
+    const XLSX = await carregarLeitor();
+    const ehCsv = /\.csv$/i.test(arq.name);
+    const wb = ehCsv ? XLSX.read((await arq.text()).replace(/^﻿/, ""), { type: "string", raw: true }) : XLSX.read(await arq.arrayBuffer(), { type: "array", cellDates: true });
+    const linhas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "", raw: true });
+    const iCab = linhas.findIndex((l) => l.some((c) => String(c).trim() === "Room ID"));
+    if (iCab < 0) throw new Error('Não achei a coluna "Room ID". Confira se é a planilha de desempenho das lives (Creator LIVE Performance).');
+    const cab = linhas[iCab].map((c) => String(c).trim());
+    const lives = [];
+    for (const l of linhas.slice(iCab + 1)) {
+      const d = {};
+      cab.forEach((t, i) => { const def = COLUNAS[t]; if (!def) return; const [k, tipo] = def; const v = l[i]; d[k] = tipo === "num" ? lerNumero(v) : tipo === "data" ? lerData(v) : String(v == null ? "" : v).trim(); });
+      if (!d.room_id || !/^\d+$/.test(d.room_id)) continue;
+      const dur = d.inicio && d.fim ? Math.round((new Date(d.fim) - new Date(d.inicio)) / 60000) : minutosDoTexto(d.duracao);
+      const { room_id, titulo, inicio, fim, duracao, ...resto } = d;
+      lives.push({ room_id, titulo: titulo || null, inicio, fim, duracao_min: dur, gmv: d.gmv || 0, pedidos: Math.round(d.pedidos || 0), dados: resto });
+    }
+    if (!lives.length) throw new Error("A planilha não tem nenhuma live. Confira o período escolhido no TikTok.");
+    return lives;
+  }
+
+  /* ---------- Banco ---------- */
+  // As lives vêm do banco (uma vez; de novo depois de importar). Os pedidos são os que o painel já carregou (respeita o perfil do TikTok escolhido).
+  async function carregarLives() {
+    try { L.lives = await API.lives(); L.semTabela = false; }
+    catch (e) { const m = String((e && e.message) || e); L.semTabela = /lives|schema cache|does not exist|relation/i.test(m); if (!L.semTabela) toast("Não consegui ler as lives: " + traduz(e), true); L.lives = []; }
+  }
+  function pedidosDoPainel() {
+    return S.pedidos.filter(valido).map((p) => ({ id: p.pedido_id, canal: canal(p.tipo_conteudo), conteudo: p.conteudo_id || "", g: p.g, c: p.c,
+      mes: p.mes, quando: String(p.data).replace(" ", "T"), pid: p.produto_id || p.nome || "", nome: p.nome || "Sem nome", itens: p.i }));
+  }
+
+  // Liga cada pedido de LIVE à live em que aconteceu: pelo ID do conteúdo (= Room ID) ou, se não bater, pelo horário (durante a live ou até 1h depois)
+  function ligarPedidos() {
+    const porRoom = {}, vistos = new Set(L.lives.map((l) => l.room_id));
+    const janelas = L.lives.filter((l) => l.inicio && l.fim).map((l) => ({ room: l.room_id, ini: new Date(l.inicio).getTime(), fim: new Date(l.fim).getTime() + 3600000 }));
+    L.semLive = [];
+    L.pedidos.forEach((p) => {
+      if (p.canal !== "live") return;
+      let room = vistos.has(p.conteudo) ? p.conteudo : null;
+      if (!room) { const t = new Date(p.quando).getTime(); const j = janelas.find((x) => t >= x.ini && t <= x.fim); room = j ? j.room : null; }
+      p.room = room;
+      if (room) (porRoom[room] = porRoom[room] || []).push(p); else L.semLive.push(p);
+    });
+    L.porRoom = porRoom;
+  }
+  const pedidosDaLive = (room) => (L.porRoom && L.porRoom[room]) || [];
+  function produtosDe(peds) {
+    const m = new Map();
+    peds.forEach((p) => { const x = m.get(p.pid) || { nome: p.nome, itens: 0, ped: new Set(), g: 0, c: 0, lives: new Set() }; x.itens += p.itens; x.ped.add(p.id); x.g += p.g; x.c += p.c; if (p.room) x.lives.add(p.room); m.set(p.pid, x); });
+    return [...m.entries()].map(([pid, x]) => ({ pid, ...x })).sort((a, b) => b.g - a.g);
+  }
+  async function importar(arq) {
+    const caixa = $("#importStatus"); if (caixa) caixa.textContent = "Lendo a planilha...";
+    try {
+      const lives = await lerPlanilha(arq);
+      const ja = new Set((L.lives || []).map((l) => l.room_id));
+      if (caixa) caixa.textContent = `Salvando ${lives.length} lives...`;
+      await API.gravarLives(lives.map((l) => ({ ...l, importado_em: new Date().toISOString() })));   // sem "obs": a sua anotação continua
+      const novas = lives.filter((l) => !ja.has(l.room_id)).length;
+      toast(`${lives.length} lives lidas: ${novas} novas, ${lives.length - novas} atualizadas.`);
+      L.periodo = ""; L.filtro = null; await carregarLives();
+      if (S.tela === "lives") render();
+    } catch (e) { if (caixa) caixa.textContent = ""; toast(e && e.message && !e.code ? e.message : "Não consegui salvar as lives: " + traduz(e), true); }
+  }
+  async function salvarObs(room, texto) {
+    try { await API.mudarLive(room, { obs: texto.slice(0, 1000) || null }); }
+    catch (e) { return toast("Não salvou a anotação: " + traduz(e), true); }
+    const l = L.lives.find((x) => x.room_id === room); if (l) l.obs = texto; toast("Anotação salva.");
+  }
+
+  /* ---------- Contas ---------- */
+  const mesDaLive = (l) => String(l.inicio || "").slice(0, 7);
+  function mesesComDados() { const s = new Set(); L.lives.forEach((l) => l.inicio && s.add(mesDaLive(l))); L.pedidos.forEach((p) => p.mes && s.add(p.mes)); return [...s].sort().reverse(); }
+  const noPeriodo = (mes, per) => per === "tudo" || mes === per;
+  const mesAnterior = (k) => { const [a, m] = k.split("-").map(Number); return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, "0")}`; };
+  const v = (l, k) => (k === "gmv" ? +l.gmv || 0 : k === "pedidos" ? +l.pedidos || 0 : +(l.dados || {})[k] || 0);
+  function somaLives(ls) {
+    const t = { n: ls.length, min: 0, gmv: 0, pedidos: 0, itens: 0, clientes: 0, views: 0, seg: 0, imp: 0, cliq: 0, tempo: 0, semVenda: 0, minSemVenda: 0 };
+    ls.forEach((l) => { t.min += +l.duracao_min || 0; t.gmv += v(l, "gmv"); t.pedidos += v(l, "pedidos"); t.itens += v(l, "itens"); t.clientes += v(l, "clientes"); t.views += v(l, "views"); t.seg += v(l, "seguidores"); t.imp += v(l, "impressoes"); t.cliq += v(l, "prod_cliques"); t.tempo += v(l, "tempo_medio") * v(l, "views");
+      if (!v(l, "gmv")) { t.semVenda++; t.minSemVenda += +l.duracao_min || 0; } });
+    t.porHora = t.min ? t.gmv / (t.min / 60) : 0; t.tempoMedio = t.views ? t.tempo / t.views : 0; return t;
+  }
+  function somaCanais(per) {
+    const t = { live: { g: 0, c: 0, ped: new Set() }, video: { g: 0, c: 0, ped: new Set() }, outro: { g: 0, c: 0, ped: new Set() } };
+    L.pedidos.forEach((p) => { if (!noPeriodo(p.mes, per)) return; const x = t[p.canal]; x.g += p.g; x.c += p.c; x.ped.add(p.id); });
+    return t;
+  }
+  function comissaoPorLive() { const m = {}; Object.entries(L.porRoom || {}).forEach(([r, ps]) => { m[r] = ps.reduce((s, p) => s + p.c, 0); }); return m; }
+
+  // Avaliação: vendas por hora da live contra a média das suas lives no período
+  function avaliar(l, media) {
+    const ph = l.duracao_min ? v(l, "gmv") / (l.duracao_min / 60) : 0;
+    if (!v(l, "gmv")) return ['<span class="selo desce">Sem venda</span>', ph];
+    if (!media) return ["", ph];
+    const r = ph / media;
+    return [r >= 1.2 ? '<span class="selo sobe">Acima da média</span>' : r <= 0.8 ? '<span class="selo alerta">Abaixo da média</span>' : '<span class="selo">Na média</span>', ph];
+  }
+  function agrupar(ls, chave, ordemNomes) {
+    const g = {};
+    ls.forEach((l) => { const k = chave(l); if (k == null) return; const x = g[k] || (g[k] = { n: 0, min: 0, gmv: 0, pedidos: 0 }); x.n++; x.min += +l.duracao_min || 0; x.gmv += v(l, "gmv"); x.pedidos += v(l, "pedidos"); });
+    const linhas = ordemNomes.filter((k) => g[k]).map((k) => ({ nome: k, ...g[k], ph: g[k].min ? g[k].gmv / (g[k].min / 60) : 0 }));
+    const candidatos = linhas.filter((x) => x.n >= 2); const melhor = (candidatos.length ? candidatos : linhas).reduce((a, b) => (b.ph > (a ? a.ph : -1) ? b : a), null);
+    return { linhas, melhor: melhor && linhas.length > 1 ? melhor.nome : null };
+  }
+  const turno = (l) => { if (!l.inicio) return null; const h = new Date(l.inicio).getHours(); return h < 5 ? "Madrugada (0h–5h)" : h < 12 ? "Manhã (5h–12h)" : h < 18 ? "Tarde (12h–18h)" : "Noite (18h–24h)"; };
+  const faixaDur = (l) => { const m = +l.duracao_min || 0; return m < 60 ? "Até 1 hora" : m < 120 ? "1 a 2 horas" : m < 180 ? "2 a 3 horas" : "3 horas ou mais"; };
+  const diaSem = (l) => (l.inicio ? SEMANA[new Date(l.inicio).getDay()] : null);
+
+  /* ---------- Gráficos interativos ---------- */
+  const METRICAS = {
+    gmv: ["Vendas", (l) => v(l, "gmv"), real], ph: ["Vendas por hora", (l) => (l.duracao_min ? v(l, "gmv") / (l.duracao_min / 60) : 0), real],
+    views: ["Visualizações", (l) => v(l, "views"), (x) => num(x)], seg: ["Novos seguidores", (l) => v(l, "seguidores"), (x) => num(x)],
+    conv: ["Conversão (pedidos / views)", (l) => (v(l, "views") ? v(l, "pedidos") / v(l, "views") * 100 : 0), (x) => pct(x, 2)],
+    ctr: ["CTR do produto", (l) => v(l, "ctr"), (x) => pct(x, 2)], tempo: ["Tempo médio assistindo", (l) => v(l, "tempo_medio"), (x) => `${num(x)} s`],
+    cliq: ["Cliques no produto", (l) => v(l, "prod_cliques"), (x) => num(x)]
+  };
+  const tip = (s) => esc(s).replace(/\n/g, "&#10;");
+  function graficoEvolucao(ls) {
+    const [nome, f, form] = METRICAS[L.metrica] || METRICAS.gmv;
+    const arr = ls.filter((l) => l.inicio).slice().sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
+    if (!arr.length) return "";
+    const vals = arr.map(f), max = Math.max(...vals, 0) || 1, media = vals.reduce((s, x) => s + x, 0) / vals.length;
+    const W = 900, H = 230, top = 14, base = 196, esq = 8, larg = (W - esq * 2) / arr.length, bw = Math.max(2, Math.min(36, larg * 0.7));
+    const y = (x) => base - (x / max) * (base - top);
+    const barras = arr.map((l, i) => { const x = esq + i * larg + (larg - bw) / 2, val = vals[i], sel = L.aberta === l.room_id;
+      return `<rect class="barra-live${sel ? " sel" : ""}" x="${x.toFixed(1)}" y="${y(val).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, base - y(val)).toFixed(1)}" rx="3" data-room="${esc(l.room_id)}" data-tip="${tip(`${dataHora(l.inicio)}${l.titulo ? " · " + l.titulo : ""}\n${nome}: ${form(val)}\nDuração: ${horas(l.duracao_min)} · toque para abrir`)}"></rect>`; }).join("");
+    const rotulos = arr.map((l, i) => (arr.length <= 16 || i % Math.ceil(arr.length / 12) === 0) ? `<text x="${(esq + i * larg + larg / 2).toFixed(1)}" y="${base + 16}" text-anchor="middle" class="lv-eixo">${dataHora(l.inicio).slice(0, 5)}</text>` : "").join("");
+    return `<div class="card"><div class="card-topo"><h2>Live a live</h2><span class="sub">${num(arr.length)} lives em ordem de data · passe o mouse ou toque numa barra</span><span class="espaco"></span>
+      <select class="inp" id="selMetrica" style="width:auto">${Object.entries(METRICAS).map(([k, [n]]) => `<option value="${k}"${k === L.metrica ? " selected" : ""}>${n}</option>`).join("")}</select></div>
+      <svg class="lv-graf" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(nome)} por live">
+        <line x1="0" x2="${W}" y1="${base}" y2="${base}" class="lv-linha"/>
+        ${barras}
+        <line x1="0" x2="${W}" y1="${y(media).toFixed(1)}" y2="${y(media).toFixed(1)}" class="lv-media"/>
+        <text x="${W - 4}" y="${(y(media) - 5).toFixed(1)}" text-anchor="end" class="lv-eixo">média ${esc(form(media))}</text>
+        ${rotulos}
+      </svg></div>`;
+  }
+  const FAIXAS_H = [[0, 6, "0–6h"], [6, 9, "6–9h"], [9, 12, "9–12h"], [12, 15, "12–15h"], [15, 18, "15–18h"], [18, 21, "18–21h"], [21, 24, "21–24h"]];
+  const DIAS_ORD = [1, 2, 3, 4, 5, 6, 0];
+  function mapaCalor(ls) {
+    const cel = {};
+    ls.forEach((l) => { if (!l.inicio) return; const d = new Date(l.inicio), h = d.getHours(), fi = FAIXAS_H.findIndex(([a, b]) => h >= a && h < b), k = `${d.getDay()}-${fi}`;
+      const x = cel[k] || (cel[k] = { n: 0, min: 0, gmv: 0, rooms: [] }); x.n++; x.min += +l.duracao_min || 0; x.gmv += v(l, "gmv"); x.rooms.push(l.room_id); });
+    const ph = (x) => (x.min ? x.gmv / (x.min / 60) : 0), max = Math.max(0, ...Object.values(cel).map(ph)) || 1;
+    const linhas = DIAS_ORD.map((d) => `<tr><th>${SEMANA[d].slice(0, 3)}</th>${FAIXAS_H.map((_, fi) => { const x = cel[`${d}-${fi}`];
+      if (!x) return `<td class="calor vazio-c"></td>`;
+      const p = ph(x), int = Math.round(12 + (p / max) * 78), ativo = L.filtro && L.filtro.chave === `${d}-${fi}`;
+      return `<td class="calor${ativo ? " ativo" : ""}" style="background:color-mix(in srgb, var(--ouro) ${int}%, var(--card));${int > 55 ? "color:#fff" : ""}" data-celula="${d}-${fi}" data-rooms="${x.rooms.join(",")}" data-nome="${SEMANA[d]}, ${FAIXAS_H[fi][2]}"
+        data-tip="${tip(`${SEMANA[d]}, ${FAIXAS_H[fi][2]}\n${x.n} ${x.n === 1 ? "live" : "lives"} · ${horas(x.min)}\nVendas: ${real(x.gmv)}\nVendas por hora: ${real(p)}\nToque para ver essas lives`)}">${p >= 1000 ? num(p / 1000, 1) + "k" : num(p)}</td>`; }).join("")}</tr>`).join("");
+    return `<div class="card"><div class="card-topo"><h2>Mapa de calor</h2><span class="sub">vendas por hora (R$) pelo dia e horário de início · toque num quadrado</span></div>
+      <div class="tabela-caixa"><table class="tabela-calor"><thead><tr><th></th>${FAIXAS_H.map((x) => `<th>${x[2]}</th>`).join("")}</tr></thead><tbody>${linhas}</tbody></table></div>
+      <p class="frase">Quanto mais forte a cor, mais a live vende por hora naquele dia e horário. Quadrado vazio = você ainda não fez live ali.</p></div>`;
+  }
+  function dispersao(ls) {
+    const arr = ls.filter((l) => l.duracao_min); if (arr.length < 2) return "";
+    const W = 440, H = 250, e = 46, b = 214, maxX = Math.max(...arr.map((l) => +l.duracao_min)) || 1, maxY = Math.max(...arr.map((l) => v(l, "gmv"))) || 1, maxV = Math.max(...arr.map((l) => v(l, "views"))) || 1;
+    const px = (m) => e + (m / maxX) * (W - e - 12), py = (g) => b - (g / maxY) * (b - 14);
+    const passosX = [0, 0.25, 0.5, 0.75, 1].map((k) => maxX * k);
+    const pts = arr.map((l) => `<circle class="ponto-live${L.aberta === l.room_id ? " sel" : ""}" cx="${px(+l.duracao_min).toFixed(1)}" cy="${py(v(l, "gmv")).toFixed(1)}" r="${(4 + Math.sqrt(v(l, "views") / maxV) * 10).toFixed(1)}" data-room="${esc(l.room_id)}"
+      data-tip="${tip(`${dataHora(l.inicio)}${l.titulo ? " · " + l.titulo : ""}\nDuração: ${horas(l.duracao_min)}\nVendas: ${real(v(l, "gmv"))}\nVisualizações: ${num(v(l, "views"))}\nToque para abrir`)}"></circle>`).join("");
+    return `<div class="card"><div class="card-topo"><h2>Duração x vendas</h2><span class="sub">cada bolinha é uma live · tamanho = visualizações</span></div>
+      <svg class="lv-graf" viewBox="0 0 ${W} ${H}" role="img" aria-label="Duração da live contra vendas">
+        <line x1="${e}" x2="${W - 8}" y1="${b}" y2="${b}" class="lv-linha"/><line x1="${e}" x2="${e}" y1="10" y2="${b}" class="lv-linha"/>
+        ${passosX.map((m) => `<text x="${px(m).toFixed(1)}" y="${b + 16}" text-anchor="middle" class="lv-eixo">${horas(m)}</text>`).join("")}
+        ${[0, 0.5, 1].map((k) => `<text x="${e - 6}" y="${(py(maxY * k) + 4).toFixed(1)}" text-anchor="end" class="lv-eixo">${maxY * k >= 1000 ? num(maxY * k / 1000, 1) + "k" : num(maxY * k)}</text>`).join("")}
+        ${pts}
+      </svg><p class="frase">Bolinhas no alto e à esquerda são lives curtas que venderam muito.</p></div>`;
+  }
+
+  /* ---------- Telas ---------- */
+  const voltar = "";
+  function cartaoImportar() {
+    return `<div class="card"><div class="card-topo"><h2>Importar lives</h2><span class="sub">planilha "Creator LIVE Performance" do TikTok (.xlsx ou .csv)</span></div>
+      <label class="solta" id="livesSolta" for="livesArquivo"><strong>${noCelular() ? "Escolha a planilha" : "Solte a planilha aqui"}</strong><p>${noCelular() ? "Toque e pegue a planilha em Arquivos ou Downloads." : "ou clique para escolher."} Pode importar de novo o mesmo período: live repetida não duplica, só atualiza os números (a sua anotação continua).</p><span class="btn">Escolher arquivo</span><input id="livesArquivo" type="file" accept=".xlsx,.xls,.csv" hidden></label>
+      <p class="frase" id="importStatus"></p></div>`;
+  }
+  function render() {
+    if (!el || !el.isConnected) return;
+    L.pedidos = pedidosDoPainel(); ligarPedidos();
+    if (!L.periodo) { const m = hojeISO().slice(0, 7); L.periodo = mesesComDados().includes(m) ? m : "tudo"; }
+    if (L.semTabela) {
+      el.innerHTML = `<div class="cabeca"><div><h1>Lives</h1><p>Falta um passo no banco.</p></div></div>
+        <div class="aviso"><span><b>Falta criar a tabela das lives no banco.</b> No Supabase, abra <b>SQL Editor</b> &gt; <b>New query</b>, cole o comando da tabela de lives e clique em <b>Run</b>. Depois recarregue esta página.</span></div>`;
+      return;
+    }
+    const per = L.periodo, meses = mesesComDados();
+    const ls = L.lives.filter((l) => noPeriodo(mesDaLive(l), per));
+    const t = somaLives(ls), ant = per !== "tudo" ? somaLives(L.lives.filter((l) => mesDaLive(l) === mesAnterior(per))) : null;
+    const rotPer = per === "tudo" ? "todo o período" : nomeMes(per);
+
+    const filtro = `<div class="lives-filtro"><label class="lbl" for="selPer" style="margin:0">Período</label><select class="inp" id="selPer"><option value="tudo"${per === "tudo" ? " selected" : ""}>Todo o período</option>${meses.map((m) => `<option value="${m}"${m === per ? " selected" : ""}>${nomeMes(m)}</option>`).join("")}</select></div>`;
+    const cab = `<div class="cabeca"><div><h1>Lives</h1><p>Desempenho das suas lives e quanto das suas vendas vem de LIVE e de vídeo. Período: ${esc(rotPer)}.</p></div>${filtro}</div>`;
+
+    // 1. Live x Vídeo x Vitrine (extrato de pedidos de afiliado)
+    const cn = somaCanais(per), totG = cn.live.g + cn.video.g + cn.outro.g, totC = cn.live.c + cn.video.c + cn.outro.c;
+    const cls = { live: "c-live", video: "c-video", outro: "c-outro" };
+    const CANAIS = `<div class="card"><div class="card-topo"><h2>LIVE x Vídeo</h2><span class="sub">pedidos de afiliado (aba Importar do painel) · ${esc(rotPer)}</span></div>
+      ${totG ? `<div class="canal-barra" aria-hidden="true">${["live", "video", "outro"].map((k) => `<span class="${cls[k]}" style="width:${cn[k].g / totG * 100}%"></span>`).join("")}</div>
+      <div class="tabela-caixa"><table><thead><tr><th>Canal</th><th class="num">Vendas</th><th class="num">% das vendas</th><th class="num">Comissão</th><th class="num">% da comissão</th><th class="num">Pedidos</th></tr></thead><tbody>
+      ${["live", "video", "outro"].map((k) => `<tr><td><span class="canal-ponto ${cls[k]}"></span>${NOME_CANAL[k]}</td><td class="num">${real(cn[k].g)}</td><td class="num"><b>${pct(cn[k].g / totG * 100)}</b></td><td class="num">${real(cn[k].c)}</td><td class="num">${pct(totC ? cn[k].c / totC * 100 : 0)}</td><td class="num">${num(cn[k].ped.size)}</td></tr>`).join("")}
+      <tr><td><b>Total</b></td><td class="num"><b>${real(totG)}</b></td><td class="num">100%</td><td class="num"><b>${real(totC)}</b></td><td class="num">100%</td><td class="num"><b>${num(cn.live.ped.size + cn.video.ped.size + cn.outro.ped.size)}</b></td></tr></tbody></table></div>
+      <p class="frase">Só pedidos pagos ou a receber (Liquidado e Pendente), igual ao resto do painel. Os números da planilha de lives (abaixo) podem ser maiores: lá entra tudo o que a live vendeu, aqui só os pedidos de afiliado.</p>`
+      : `<p class="vazio">Ainda não tem pedidos neste período. Importe o extrato de pedidos na aba <b>Importar</b> do painel.</p>`}</div>`;
+
+    // Produtos vendidos nas lives (pedidos de afiliado com canal LIVE)
+    const pedLive = L.pedidos.filter((p) => p.canal === "live" && noPeriodo(p.mes, per));
+    const prods = produtosDe(pedLive);
+    const emVideo = {}; L.pedidos.forEach((p) => { if (p.canal === "video" && noPeriodo(p.mes, per)) emVideo[p.pid] = (emVideo[p.pid] || 0) + p.g; });
+    const gLive = cn.live.g, mostrar = L.todosProds ? prods : prods.slice(0, 15);
+    const PRODUTOS = `<div class="card"><div class="card-topo"><h2>Produtos vendidos nas lives</h2><span class="sub">${num(prods.length)} produtos · ${real(gLive)} em pedidos de LIVE · ${esc(rotPer)}</span></div>
+      ${prods.length ? `<div class="tabela-caixa"><table><thead><tr><th>Produto</th><th class="num">Lives</th><th class="num">Itens</th><th class="num">Pedidos</th><th class="num">Vendas na live</th><th class="num">Comissão</th><th class="num">% das vendas de live</th><th class="num">Em vídeo</th></tr></thead><tbody>
+      ${mostrar.map((x) => `<tr><td title="${esc(x.nome)}">${esc(x.nome.length > 70 ? x.nome.slice(0, 70) + "…" : x.nome)}</td><td class="num">${x.lives.size || "—"}</td><td class="num">${num(x.itens)}</td><td class="num">${num(x.ped.size)}</td><td class="num"><b>${real(x.g)}</b></td><td class="num">${real(x.c)}</td><td class="num">${pct(gLive ? x.g / gLive * 100 : 0)}</td><td class="num">${emVideo[x.pid] ? real(emVideo[x.pid]) : '<span class="selo novo">só em live</span>'}</td></tr>`).join("")}</tbody></table></div>
+      ${prods.length > 15 ? `<button class="link" type="button" id="todosProds">${L.todosProds ? "Mostrar só os 15 primeiros" : `Ver todos os ${prods.length}`}</button>` : ""}
+      <p class="frase">Vem do extrato de pedidos de afiliado (só pedidos com canal LIVE, pagos ou a receber). "Só em live": o produto não vendeu por vídeo no período, vale testar em vídeo. "Lives": em quantas lives ele vendeu.</p>`
+      : `<p class="vazio">Nenhum pedido de LIVE neste período no extrato de pedidos. Importe o extrato na aba <b>Importar</b> do painel.</p>`}</div>`;
+
+    if (!L.lives.length) { el.innerHTML = `${voltar}${cab}${CANAIS}${PRODUTOS}${cartaoImportar()}`; ligar(); return; }
+
+    // 2. Números das lives no período
+    const cnAnt = per !== "tudo" ? somaCanais(mesAnterior(per)) : null;
+    const KPIS = `<div class="grade g4 kpis">
+      <div class="card kpi escuro"><p class="rot">GMV gerado em live</p><div class="val">${real(t.gmv)}</div>${ant ? selo(t.gmv, ant.gmv) : ""}<small>tudo o que as lives venderam (planilha do TikTok) · ${num(t.pedidos)} pedidos</small></div>
+      <div class="card kpi"><p class="rot">Comissão de live</p><div class="val">${real(cn.live.c)}</div>${cnAnt ? selo(cn.live.c, cnAnt.live.c) : ""}<small>${pct(totC ? cn.live.c / totC * 100 : 0)} da sua comissão · ${real(cn.live.g)} em pedidos de afiliado</small></div>
+      <div class="card kpi"><p class="rot">Vendas por hora de live</p><div class="val">${real(t.porHora)}</div>${ant ? selo(t.porHora, ant.porHora) : ""}<small>comissão por hora: ${real(t.min ? cn.live.c / (t.min / 60) : 0)}</small></div>
+      <div class="card kpi"><p class="rot">Lives feitas</p><div class="val">${num(t.n)}</div>${ant ? selo(t.n, ant.n) : ""}<small>${horas(t.min)} ao vivo · média de ${horas(t.n ? t.min / t.n : 0)} por live</small></div></div>
+      <div class="grade g4 kpis">
+      <div class="card kpi"><p class="rot">Ticket médio</p><div class="val">${real(t.pedidos ? t.gmv / t.pedidos : 0)}</div><small>${num(t.itens)} itens · ${num(t.clientes)} clientes</small></div>
+      <div class="card kpi"><p class="rot">Conversão</p><div class="val">${pct(t.views ? t.pedidos / t.views * 100 : 0, 2)}</div><small>pedidos a cada 100 pessoas que entraram</small></div>
+      <div class="card kpi"><p class="rot">Tempo médio assistindo</p><div class="val">${num(t.tempoMedio, 0)} s</div><small>${num(t.views)} visualizações</small></div>
+      <div class="card kpi"><p class="rot">Novos seguidores</p><div class="val">${num(t.seg)}</div>${ant ? selo(t.seg, ant.seg) : ""}<small>${t.views ? pct(t.seg / t.views * 100, 2) + " de quem entrou" : ""}</small></div></div>`;
+
+    // Destaques do período
+    const comPh = ls.filter((l) => (+l.duracao_min || 0) >= 15).map((l) => ({ l, ph: v(l, "gmv") / (l.duracao_min / 60) }));
+    const maior = (arr, f) => arr.reduce((a, b) => (f(b) > (a ? f(a) : -Infinity) ? b : a), null);
+    const dPh = maior(comPh, (x) => x.ph), dGmv = maior(ls, (l) => v(l, "gmv")), dViews = maior(ls, (l) => v(l, "views")), dSeg = maior(ls, (l) => v(l, "seguidores"));
+    const campeao = prods[0];
+    const nomeLive = (l) => `${esc(dataHora(l.inicio))}${l.titulo ? " · " + esc(l.titulo) : ""}`;
+    const DESTAQUES = `<div class="card"><div class="card-topo"><h2>Destaques</h2><span class="sub">${esc(rotPer)}</span></div><div class="live-metricas">
+      ${dGmv && v(dGmv, "gmv") ? `<div><small>Live que mais vendeu</small><b>${real(v(dGmv, "gmv"))}</b><span class="frase" style="margin:0">${nomeLive(dGmv)}</span></div>` : ""}
+      ${dPh && dPh.ph ? `<div><small>Melhor vendas por hora</small><b>${real(dPh.ph)}/h</b><span class="frase" style="margin:0">${nomeLive(dPh.l)}</span></div>` : ""}
+      ${campeao ? `<div><small>Produto campeão em live</small><b>${real(campeao.g)}</b><span class="frase" style="margin:0">${esc(campeao.nome.slice(0, 70))}</span></div>` : ""}
+      ${dViews ? `<div><small>Mais visualizações</small><b>${num(v(dViews, "views"))}</b><span class="frase" style="margin:0">${nomeLive(dViews)}</span></div>` : ""}
+      ${dSeg && v(dSeg, "seguidores") ? `<div><small>Mais seguidores</small><b>${num(v(dSeg, "seguidores"))}</b><span class="frase" style="margin:0">${nomeLive(dSeg)}</span></div>` : ""}
+      ${t.semVenda ? `<div><small>Lives sem venda</small><b>${num(t.semVenda)} de ${num(t.n)}</b><span class="frase" style="margin:0">${horas(t.minSemVenda)} ao vivo sem vender</span></div>` : ""}
+      </div></div>`;
+
+    // Mês a mês
+    const mesesL = [...new Set(L.lives.map(mesDaLive).filter(Boolean))].sort().reverse();
+    const MESES_T = per === "tudo" && mesesL.length > 1 ? `<div class="card"><div class="card-topo"><h2>Mês a mês</h2></div><div class="tabela-caixa"><table><thead><tr><th>Mês</th><th class="num">Lives</th><th class="num">Horas</th><th class="num">GMV das lives</th><th class="num">Vendas/hora</th><th class="num">Comissão de live</th><th class="num">% da comissão</th><th class="num">Seguidores</th></tr></thead><tbody>
+      ${mesesL.map((m) => { const x = somaLives(L.lives.filter((l) => mesDaLive(l) === m)), c = somaCanais(m), tc = c.live.c + c.video.c + c.outro.c; return `<tr><td>${nomeMes(m)}</td><td class="num">${num(x.n)}</td><td class="num">${horas(x.min)}</td><td class="num"><b>${real(x.gmv)}</b></td><td class="num">${real(x.porHora)}</td><td class="num">${real(c.live.c)}</td><td class="num">${pct(tc ? c.live.c / tc * 100 : 0)}</td><td class="num">${num(x.seg)}</td></tr>`; }).join("")}</tbody></table></div></div>` : "";
+    const FUNIL = `<div class="card"><div class="card-topo"><h2>Caminho até a venda</h2><span class="sub">soma das lives · ${esc(rotPer)}</span></div><div class="funil">
+      <div><small>A live apareceu</small><b>${num(t.imp)}</b><em>impressões</em></div>
+      <div><small>Entraram</small><b>${num(t.views)}</b><em>${t.imp ? pct(t.views / t.imp * 100) + " de quem viu" : "&nbsp;"}</em></div>
+      <div><small>Clicaram no produto</small><b>${num(t.cliq)}</b><em>${t.views ? pct(t.cliq / t.views * 100) + " de quem entrou" : "&nbsp;"}</em></div>
+      <div><small>Pedidos</small><b>${num(t.pedidos)}</b><em>${t.cliq ? pct(t.pedidos / t.cliq * 100) + " de quem clicou" : "&nbsp;"}</em></div></div></div>`;
+
+    // 3. Ranking de lives com avaliação
+    const media = t.porHora, comLive = comissaoPorLive(), temCom = ls.some((l) => comLive[l.room_id]);
+    const ORDENS = { data: ["Mais recentes", (a, b) => String(b.inicio).localeCompare(String(a.inicio))], gmv: ["Mais vendas", (a, b) => v(b, "gmv") - v(a, "gmv")],
+      ph: ["Mais vendas por hora", (a, b) => (b.duracao_min ? v(b, "gmv") / b.duracao_min : 0) - (a.duracao_min ? v(a, "gmv") / a.duracao_min : 0)],
+      views: ["Mais visualizações", (a, b) => v(b, "views") - v(a, "views")], seg: ["Mais seguidores", (a, b) => v(b, "seguidores") - v(a, "seguidores")] };
+    const ordenadas = ls.filter((l) => !L.filtro || L.filtro.rooms.has(l.room_id)).sort(ORDENS[L.ordem][1]);
+    const nCols = temCom ? 11 : 10;
+    const linhas = ordenadas.map((l) => {
+      const [nota, ph] = avaliar(l, media), aberta = L.aberta === l.room_id;
+      const lin = `<tr class="live-linha${aberta ? " live-aberta" : ""}" data-room="${esc(l.room_id)}" tabindex="0"><td>${esc(dataHora(l.inicio))}</td><td>${esc(l.titulo || "Sem título")}${l.obs ? ' <span title="tem anotação">📝</span>' : ""}</td><td class="num">${horas(l.duracao_min)}</td>
+        <td class="num"><b>${real(v(l, "gmv"))}</b></td>${temCom ? `<td class="num">${comLive[l.room_id] ? real(comLive[l.room_id]) : "—"}</td>` : ""}<td class="num">${num(v(l, "pedidos"))}</td><td class="num">${real(ph)}</td>
+        <td class="num">${num(v(l, "views"))}</td><td class="num">${pct(v(l, "ctr"), 1)}</td><td class="num">${num(v(l, "seguidores"))}</td><td>${nota}</td></tr>`;
+      if (!aberta) return lin;
+      const d = { ...(l.dados || {}), gmv: l.gmv, pedidos: l.pedidos };
+      const pl = produtosDe(pedidosDaLive(l.room_id)), cTot = pl.reduce((s, x) => s + x.c, 0);
+      const PL = pl.length ? `<h3 class="lbl" style="margin:4px 0 6px">Produtos vendidos nesta live (pedidos de afiliado)</h3><div class="tabela-caixa"><table><thead><tr><th>Produto</th><th class="num">Itens</th><th class="num">Pedidos</th><th class="num">Vendas</th><th class="num">Comissão</th></tr></thead><tbody>
+        ${pl.map((x) => `<tr><td title="${esc(x.nome)}">${esc(x.nome.length > 80 ? x.nome.slice(0, 80) + "…" : x.nome)}</td><td class="num">${num(x.itens)}</td><td class="num">${num(x.ped.size)}</td><td class="num">${real(x.g)}</td><td class="num">${real(x.c)}</td></tr>`).join("")}
+        <tr><td><b>Total</b></td><td class="num"><b>${num(pl.reduce((s, x) => s + x.itens, 0))}</b></td><td class="num"><b>${num(new Set(pedidosDaLive(l.room_id).map((p) => p.id)).size)}</b></td><td class="num"><b>${real(pl.reduce((s, x) => s + x.g, 0))}</b></td><td class="num"><b>${real(cTot)}</b>${l.duracao_min ? ` <small>(${real(cTot / (l.duracao_min / 60))}/h)</small>` : ""}</td></tr></tbody></table></div>`
+        : `<p class="vazio">Nenhum pedido de afiliado ligado a esta live${L.pedidos.length ? "" : " (importe o extrato de pedidos na aba Importar do painel)"}. Os produtos vêm do extrato de pedidos: a planilha de lives não traz produto.</p>`;
+      return lin + `<tr class="live-detalhe"><td colspan="${nCols}"><div class="live-metricas">${DETALHE.map(([k, n, f]) => `<div><small>${esc(n)}</small><b>${fmt(d[k], f)}</b></div>`).join("")}</div>${PL}
+        <label class="lbl" style="margin-top:12px;display:block" for="obs-${esc(l.room_id)}">Sua anotação sobre esta live (produtos, o que funcionou, o que mudar)</label>
+        <textarea class="inp live-obs" id="obs-${esc(l.room_id)}" data-obs="${esc(l.room_id)}" maxlength="1000" placeholder="Ex.: lancei a linha infantil, o kit com desconto vendeu mais depois das 10h">${esc(l.obs || "")}</textarea>
+        <p class="frase">Salva sozinha quando você sai do campo.</p></td></tr>`;
+    }).join("");
+    const RANK = `<div class="card"><div class="card-topo"><h2>Suas lives</h2><span class="sub">${L.filtro ? `${num(ordenadas.length)} lives em ${esc(L.filtro.nome)}` : `${num(ls.length)} no período`} · toque numa live para ver tudo</span>${L.filtro ? ' <button class="link" type="button" id="limparFiltro">mostrar todas</button>' : ""}<span class="espaco"></span>
+      <select class="inp" id="selOrdem" style="width:auto">${Object.entries(ORDENS).map(([k, [n]]) => `<option value="${k}"${k === L.ordem ? " selected" : ""}>${n}</option>`).join("")}</select></div>
+      ${ls.length ? `<div class="tabela-caixa"><table><thead><tr><th>Início</th><th>Título</th><th class="num">Duração</th><th class="num">Vendas</th>${temCom ? '<th class="num">Comissão</th>' : ""}<th class="num">Pedidos</th><th class="num">Vendas/hora</th><th class="num">Views</th><th class="num">CTR produto</th><th class="num">Seguidores</th><th>Avaliação</th></tr></thead><tbody>${linhas}</tbody></table></div>
+      <p class="frase">Avaliação: vendas por hora da live comparadas com a sua média no período (${real(media)} por hora). Acima da média = 20% ou mais acima; abaixo = 20% ou mais abaixo.${temCom ? " Comissão: dos pedidos de afiliado ligados a esta live." : ""}</p>` : `<p class="vazio">Nenhuma live neste período.</p>`}</div>`;
+
+    // 4. Quando a live vende mais
+    const tabelaGrupo = (titulo, g) => `<div class="card"><div class="card-topo"><h2>${titulo}</h2></div>${g.linhas.length ? `<div class="tabela-caixa"><table><thead><tr><th></th><th class="num">Lives</th><th class="num">Horas</th><th class="num">Vendas</th><th class="num">Vendas/hora</th></tr></thead><tbody>
+      ${g.linhas.map((x) => `<tr${x.nome === g.melhor ? ' class="melhor"' : ""}><td>${esc(x.nome)}${x.nome === g.melhor ? ' <span class="selo sobe">melhor</span>' : ""}</td><td class="num">${num(x.n)}</td><td class="num">${horas(x.min)}</td><td class="num">${real(x.gmv)}</td><td class="num">${real(x.ph)}</td></tr>`).join("")}</tbody></table></div>` : '<p class="vazio">Sem lives.</p>'}</div>`;
+    const QUANDO = ls.length >= 3 ? `<div class="secao-titulo"><h2>Quando a sua live vende mais</h2></div>
+      <div class="grade g3">${tabelaGrupo("Horário de início", agrupar(ls, turno, ["Madrugada (0h–5h)", "Manhã (5h–12h)", "Tarde (12h–18h)", "Noite (18h–24h)"]))}
+      ${tabelaGrupo("Dia da semana", agrupar(ls, diaSem, ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]))}
+      ${tabelaGrupo("Duração da live", agrupar(ls, faixaDur, ["Até 1 hora", "1 a 2 horas", "2 a 3 horas", "3 horas ou mais"]))}</div>
+      <p class="frase">"Melhor" = mais vendas por hora entre os grupos com pelo menos 2 lives. Quanto mais lives você importar, mais confiável fica.</p>` : "";
+
+    const DISP = dispersao(ls);
+    const GRAFICOS = `${graficoEvolucao(ls)}<div class="grade ${DISP ? "g2" : ""} alto">${mapaCalor(ls)}${DISP}</div>`;
+    el.innerHTML = `${voltar}${cab}${KPIS}${DESTAQUES}${GRAFICOS}${CANAIS}${PRODUTOS}${FUNIL}${RANK}${QUANDO}${MESES_T}${cartaoImportar()}<div class="lv-dica" id="dicaGraf" hidden></div>`;
+    ligar();
+  }
+
+  function ligar() {
+    const per = $("#selPer"); if (per) per.onchange = () => { L.periodo = per.value; L.aberta = null; L.filtro = null; render(); };
+    const ord = $("#selOrdem"); if (ord) ord.onchange = () => { L.ordem = ord.value; render(); };
+    const tp = $("#todosProds"); if (tp) tp.onclick = () => { L.todosProds = !L.todosProds; render(); };
+    const sm = $("#selMetrica"); if (sm) sm.onchange = () => { L.metrica = sm.value; render(); };
+    const lf = $("#limparFiltro"); if (lf) lf.onclick = () => { L.filtro = null; render(); };
+    // Dica ao passar o mouse (ou tocar) nos gráficos
+    const dica = $("#dicaGraf");
+    const mostrar = (e) => { const t = e.target.closest("[data-tip]"); if (!t || !dica) { if (dica) dica.hidden = true; return; } dica.textContent = t.getAttribute("data-tip"); dica.hidden = false;
+      const x = Math.min(e.clientX + 14, window.innerWidth - dica.offsetWidth - 8), y = e.clientY + 16 + dica.offsetHeight > window.innerHeight ? e.clientY - dica.offsetHeight - 10 : e.clientY + 16; dica.style.left = x + "px"; dica.style.top = y + "px"; };
+    el.onmousemove = mostrar; el.onmouseleave = () => { if (dica) dica.hidden = true; };
+    const irParaLive = (room) => { L.aberta = room; L.filtro = null; render(); const tr = el.querySelector(`tr.live-linha[data-room="${room}"]`); if (tr) tr.scrollIntoView({ behavior: "smooth", block: "center" }); };
+    el.querySelectorAll(".barra-live, .ponto-live").forEach((b) => { b.onclick = () => irParaLive(b.dataset.room); });
+    el.querySelectorAll("td[data-celula]").forEach((c) => { c.onclick = () => {
+      L.filtro = L.filtro && L.filtro.chave === c.dataset.celula ? null : { chave: c.dataset.celula, nome: c.dataset.nome, rooms: new Set(c.dataset.rooms.split(",")) };
+      render(); const r = el.querySelector("#selOrdem"); if (r && L.filtro) r.closest(".card").scrollIntoView({ behavior: "smooth", block: "start" }); }; });
+    const inp = $("#livesArquivo"), solta = $("#livesSolta");
+    if (inp) inp.onchange = () => { if (inp.files[0]) importar(inp.files[0]); };
+    if (solta) {
+      solta.ondragover = (e) => { e.preventDefault(); solta.classList.add("sobre"); };
+      solta.ondragleave = () => solta.classList.remove("sobre");
+      solta.ondrop = (e) => { e.preventDefault(); solta.classList.remove("sobre"); const f = e.dataTransfer.files[0]; if (f) importar(f); };
+    }
+    el.querySelectorAll("tr.live-linha").forEach((tr) => {
+      const abrir = () => { L.aberta = L.aberta === tr.dataset.room ? null : tr.dataset.room; render(); };
+      tr.onclick = abrir; tr.onkeydown = (e) => { if (e.key === "Enter") abrir(); };
+    });
+    el.querySelectorAll("textarea[data-obs]").forEach((ta) => {
+      ta.onclick = (e) => e.stopPropagation();
+      ta.onblur = () => { const l = L.lives.find((x) => x.room_id === ta.dataset.obs); if ((l && l.obs || "") !== ta.value) salvarObs(ta.dataset.obs, ta.value.trim()); };
+    });
+  }
+
+  // Abre a aba: as lives são lidas do banco só na primeira vez (e depois de importar)
+  return async function (alvo) {
+    alvo.innerHTML = '<div class="tela-lives"><div class="cabeca"><div><h1>Lives</h1><p>Carregando suas lives...</p></div></div></div>';
+    el = alvo.firstElementChild;
+    if (L.lives === null || L.semTabela) await carregarLives();
+    if (S.tela === "lives") render();
+  };
+  })();
+
+  const DESENHOS = { pedidos: telaPedidos, criar: telaCriar, referencias: telaPastas, hoje: telaHoje, resultados: telaResultados, produtos: telaProdutos, videos: telaVideos, amostras: telaAmostras, importar: telaImportar, lives: telaLives, perfil: telaPerfil, avisos: telaAvisos };
 
   /* =============================================================
      CLIQUES (um ouvinte só para o painel)
