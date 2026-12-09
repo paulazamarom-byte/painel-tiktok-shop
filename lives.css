@@ -1,0 +1,29 @@
+/* Página de Lives (extra da Zamaro). Usa as cores e cartões do app.css. */
+.lives-pagina { max-width: 1280px; margin: 0 auto; }
+.lives-voltar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.lives-voltar .btn, .lives-voltar a { text-decoration: none; }
+.lives-filtro { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.lives-filtro .inp { width: auto; min-width: 180px; }
+.canal-barra { display: flex; height: 14px; border-radius: 999px; overflow: hidden; background: var(--tint); margin: 6px 0 14px; }
+.canal-barra span { display: block; height: 100%; }
+.canal-ponto { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
+.c-live { background: var(--ouro, #D47796); }
+.c-video { background: var(--cafe, #A34466); }
+.c-outro { background: var(--muted, #999); opacity: .55; }
+tr.live-linha { cursor: pointer; }
+tr.live-linha:hover td { background: var(--tint); }
+tr.live-aberta td { background: var(--tint2, var(--tint)); }
+.live-detalhe td { background: var(--card); }
+.live-metricas { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 18px; margin: 6px 0 14px; }
+.live-metricas div { display: flex; flex-direction: column; }
+.live-metricas small { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 700; }
+.live-metricas b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.live-obs { width: 100%; min-height: 64px; resize: vertical; }
+.funil { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.funil div { padding: 12px; border-radius: 12px; background: var(--tint); }
+.funil small { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 700; }
+.funil b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.funil em { font-style: normal; font-size: 12px; color: var(--muted); }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.melhor td { font-weight: 700; }
+@media (max-width: 640px) { .funil { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
