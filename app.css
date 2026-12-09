@@ -941,14 +941,56 @@ td.calor.ativo { outline: 2px solid var(--cafe); outline-offset: -2px; }
 
 /* Importar lives: dois quadros com passo a passo */
 .lv-imp { display: flex; flex-direction: column; border: 2px dashed transparent; transition: border-color .2s, background .2s; }
-.lv-imp.sobre { border-color: var(--ouro); background: var(--ouro-tint); }
+.lv-imp.sobre { border-color: var(--p-principal, var(--ouro)); background: color-mix(in srgb, var(--p-principal, var(--p-principal, var(--ouro))) 14%, transparent); }
 .lv-imp .card-topo { align-items: center; }
-.lv-num { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--ouro); color: #fff; font-weight: 800; font-size: 14px; flex: none; }
+.lv-num { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--p-principal, var(--ouro)); color: #fff; font-weight: 800; font-size: 14px; flex: none; }
 .lv-oque { margin: 0 0 10px; font-size: 13.5px; }
-.lv-passos { margin: 0 0 16px; padding-left: 20px; font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
-.lv-passos b { color: var(--texto); }
-.lv-passos code { font-size: 12px; background: var(--tint); padding: 1px 6px; border-radius: 6px; }
+.lv-passos { margin: 0 0 16px; padding-left: 20px; font-size: 13px; color: var(--txt2, var(--muted)); display: flex; flex-direction: column; gap: 6px; }
+.lv-passos b { color: var(--txt, var(--texto)); }
+.lv-passos code { font-size: 12px; background: var(--lista-bg, var(--tint)); padding: 1px 6px; border-radius: 6px; }
 .lv-btn-arq { align-self: flex-start; padding: 13px 22px; font-size: 14px; cursor: pointer; margin-top: auto; }
 .lv-btn-arq .i { width: 18px; height: 18px; }
-.lv-arraste { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.lv-arraste { margin: 8px 0 0; font-size: 12px; color: var(--txt2, var(--muted)); }
 .lv-status:empty { display: none; }
+/* AGENDA DO DIA (topo da aba Hoje) */
+.agenda-dia { margin-bottom: 18px; }
+.agenda-dia .card-topo { flex-wrap: wrap; row-gap: 8px; }
+.ag-nav { display: flex; gap: 6px; }
+.ag-nav .btn { min-width: 36px; justify-content: center; }
+.ag-resumo { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 16px; }
+.ag-resumo span { background: var(--lista-bg, var(--tint)); border-radius: 999px; padding: 6px 12px; font-size: 12.5px; color: var(--txt2, var(--muted)); }
+.ag-resumo b { color: var(--txt, var(--texto)); font-size: 14px; margin-right: 2px; }
+.ag-grade { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 26px; }
+.ag-lado { display: flex; flex-direction: column; gap: 18px; }
+.ag-tempo { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ag-item { display: grid; grid-template-columns: 56px 4px 1fr auto; gap: 12px; align-items: center; padding: 9px 12px; border-radius: 12px; background: var(--lista-bg, var(--tint)); }
+.ag-hora { font-weight: 700; font-size: 13.5px; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.ag-hora small { display: block; font-weight: 400; color: var(--txt2, var(--muted)); font-size: 11.5px; }
+.ag-barra { align-self: stretch; border-radius: 4px; background: var(--txt2, var(--muted)); opacity: .5; }
+.ag-google .ag-barra { background: #4f7fd9; opacity: 1; }
+.ag-live .ag-barra { background: var(--p-principal, var(--ouro)); opacity: 1; }
+.ag-tarefa .ag-barra { background: #3f9b74; opacity: 1; }
+.ag-txt { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ag-txt > span { min-width: 0; }
+.ag-txt b { font-size: 14px; }
+.ag-txt small { display: block; color: var(--txt2, var(--muted)); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-tag { font-size: 11px; color: var(--txt2, var(--muted)); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.ag-item.passou { opacity: .5; }
+.ag-item.agora { background: color-mix(in srgb, var(--p-principal, var(--p-principal, var(--ouro))) 14%, transparent); box-shadow: inset 0 0 0 1.5px var(--p-principal, var(--ouro)); }
+.ag-item.agora .ag-tag { color: var(--p-principal, var(--ouro)); font-weight: 700; }
+.ag-item.feito b, .ag-tarefas li.feito .nome { text-decoration: line-through; color: var(--txt2, var(--muted)); }
+.ag-check { width: 20px; height: 20px; flex: none; border-radius: 6px; border: 2px solid var(--txt2, var(--muted)); background: transparent; cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.ag-check[aria-pressed="true"] { background: #3f9b74; border-color: #3f9b74; }
+.ag-check[aria-pressed="true"]::after { content: ""; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
+.ag-lista, .ag-tarefas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ag-lista li, .ag-tarefas li { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.ag-lista .nome, .ag-tarefas .nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ag-lista .nome { white-space: nowrap; }
+.ag-tarefas .nome small { color: var(--txt2, var(--muted)); }
+.ag-n { font-weight: 800; color: var(--p-principal, var(--ouro)); min-width: 26px; }
+.ag-atalhos { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
+.ag-form { display: grid; grid-template-columns: 110px 1fr auto; gap: 6px; margin-top: 10px; }
+.ag-form #agTit { grid-column: 1 / -1; }
+.ag-ligar { margin-top: 10px; }
+.ag-tarefas li.vazio { color: var(--txt2, var(--muted)); }
+@media (max-width: 1100px) { .ag-grade { grid-template-columns: 1fr; gap: 18px; } .ag-item { grid-template-columns: 48px 4px 1fr; } .ag-tag { display: none; } }
