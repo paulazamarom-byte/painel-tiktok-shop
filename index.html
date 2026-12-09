@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Meu painel TikTok Shop</title>
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#111318">
+<link rel="icon" type="image/png" href="icone-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Meu painel">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- ============ ENTRADA ============ -->
+<main class="entrada" id="entrada" hidden>
+  <div class="entrada-card">
+    <div class="assina">Meu painel</div>
+    <h1>Seu painel de <em>TikTok Shop</em></h1>
+    <p class="sub" id="entradaSub">Entre com o e-mail e a senha que você criou no seu Supabase.</p>
+
+    <div class="abas-entrada" role="tablist">
+      <button type="button" data-modo="entrar" aria-selected="true">Entrar</button>
+      <button type="button" data-modo="criar" aria-selected="false">Criar conta</button>
+    </div>
+
+    <form id="formEntrar" class="form" novalidate>
+      <div><label class="lbl" for="eEmail">E-mail</label><input class="inp" id="eEmail" type="email" autocomplete="email"></div>
+      <div><label class="lbl" for="eSenha">Senha</label><input class="inp" id="eSenha" type="password" autocomplete="current-password"></div>
+      <p class="erro" id="eErro" role="alert"></p>
+      <button class="btn" type="submit">Entrar</button>
+      <button class="link" type="button" data-modo="esqueci">Esqueci minha senha</button>
+    </form>
+
+    <form id="formCriar" class="form" novalidate hidden>
+      <div><label class="lbl" for="cNome">Seu nome</label><input class="inp" id="cNome" autocomplete="name"></div>
+      <div><label class="lbl" for="cEmail">E-mail</label><input class="inp" id="cEmail" type="email" autocomplete="email"></div>
+      <div class="dupla">
+        <div><label class="lbl" for="cWhats">WhatsApp com DDD</label><input class="inp" id="cWhats" type="tel" inputmode="tel" autocomplete="tel" placeholder="(27) 91234-5678"></div>
+        <div><label class="lbl" for="cTiktok">@ do TikTok</label><input class="inp" id="cTiktok" autocomplete="off" placeholder="@seuuser"></div>
+      </div>
+      <div><label class="lbl" for="cSenha">Crie uma senha</label><input class="inp" id="cSenha" type="password" autocomplete="new-password" placeholder="pelo menos 8 caracteres"></div>
+      <label class="consent"><input id="cAceite" type="checkbox"><span>Aceito receber avisos de aulas, atualizações e novos cursos por e-mail e WhatsApp. Posso pedir para sair quando quiser.</span></label>
+      <p class="erro" id="cErro" role="alert"></p>
+      <button class="btn" type="submit">Criar minha conta</button>
+    </form>
+
+    <form id="formEsqueci" class="form" novalidate hidden>
+      <p class="sub">Coloque seu e-mail. Vamos mandar um link para você criar uma senha nova.</p>
+      <div><label class="lbl" for="rEmail">E-mail</label><input class="inp" id="rEmail" type="email" autocomplete="email"></div>
+      <p class="erro" id="rErro" role="alert"></p>
+      <button class="btn" type="submit">Mandar link</button>
+      <button class="link" type="button" data-modo="entrar">Voltar para entrar</button>
+    </form>
+
+    <form id="formNovaSenha" class="form" novalidate hidden>
+      <div><label class="lbl" for="nSenha">Nova senha</label><input class="inp" id="nSenha" type="password" autocomplete="new-password" placeholder="pelo menos 8 caracteres"></div>
+      <p class="erro" id="nErro" role="alert"></p>
+      <button class="btn" type="submit">Salvar nova senha</button>
+    </form>
+
+    <p class="ok-msg" id="entradaOk" hidden></p>
+    <p class="demo-aviso" id="demoEntrada" hidden>Modo demonstração: qualquer e-mail e senha entram, com dados de exemplo.</p>
+  </div>
+</main>
+
+<!-- ============ PAINEL ============ -->
+<div class="app" id="app" hidden>
+  <aside class="menu" id="menu">
+    <div class="marca">
+      <span class="marca-sinal" id="marcaSinal" aria-hidden="true">M</span>
+      <div class="marca-txt"><span class="assina">Meu painel</span><small>Painel TikTok Shop</small></div>
+      <button class="menu-alterna" type="button" id="alternaMenu" aria-label="Recolher menu" aria-expanded="true" data-dica="Abrir menu"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16M15.5 10l-2 2 2 2"/></svg></button>
+    </div>
+    <div class="seletor-conta" id="boxConta" hidden><label class="lbl" for="selConta">Perfil</label><select class="inp" id="selConta"></select></div>
+    <div class="menu-grupo">TikTok</div>
+    <nav class="menu-itens" id="menuItens"></nav>
+    <div class="menu-rodape">
+      <button class="menu-item" type="button" data-tela="perfil" data-dica="Meu perfil"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg><span class="rotulo">Meu perfil</span></button>
+      <div class="quem-linha"><span class="avatar" id="avatar" aria-hidden="true"></span><div class="quem" id="quem"></div></div>
+      <button class="btn sec pequeno menu-sair" type="button" id="sair" data-dica="Sair" aria-label="Sair"><svg class="i" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg><span class="rotulo">Sair</span></button>
+    </div>
+  </aside>
+  <div class="veu" id="veu" hidden></div>
+
+  <div class="principal">
+    <div class="topo-celular"><button type="button" id="abrirMenu" aria-label="Abrir menu"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><span class="assina">Meu painel</span><span id="telaNomeCel"></span><button type="button" class="sino" data-sino aria-label="Avisos" aria-haspopup="dialog" aria-expanded="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="contador" hidden></span></button></div>
+    <div class="faixa-demo" id="faixaDemo" hidden>Modo demonstração: dados de exemplo. Nada aqui é salvo.</div>
+    <div class="barra-sino"><button type="button" class="sino" data-sino aria-label="Avisos" aria-haspopup="dialog" aria-expanded="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="contador" hidden></span></button></div>
+    <div class="caixa-avisos" id="caixaAvisos" role="dialog" aria-label="Avisos" hidden></div>
+    <main class="conteudo" id="conteudo"></main>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
