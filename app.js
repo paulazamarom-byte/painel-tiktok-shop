@@ -2690,10 +2690,15 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
     peds.forEach((p) => { const x = m.get(p.pid) || { nome: p.nome, itens: 0, ped: new Set(), g: 0, c: 0, lives: new Set() }; x.itens += p.itens; x.ped.add(p.id); x.g += p.g; x.c += p.c; if (p.room) x.lives.add(p.room); m.set(p.pid, x); });
     return [...m.entries()].map(([pid, x]) => ({ pid, ...x })).sort((a, b) => b.g - a.g);
   }
-  async function importar(arq) {
-    const caixa = $("#importStatus"); if (caixa) caixa.textContent = "Lendo a planilha...";
+  async function importar(arq, tipo = "desempenho") {
+    const caixa = $(tipo === "historico" ? "#statusHist" : "#importStatus"); if (caixa) caixa.textContent = "Lendo a planilha...";
     try {
-      const lives = await lerPlanilha(arq);
+      let lives;
+      try { lives = await lerPlanilha(arq); }
+      catch (e) {
+        if (tipo === "historico" && /Room ID/.test(String(e && e.message))) throw new Error("Este arquivo do Histórico de LIVE tem colunas que o painel ainda não conhece. Mande o arquivo para o Claude que ele ensina o painel a ler.");
+        throw e;
+      }
       const ja = new Set((L.lives || []).map((l) => l.room_id));
       if (caixa) caixa.textContent = `Salvando ${lives.length} lives...`;
       await API.gravarLives(lives.map((l) => ({ ...l, importado_em: new Date().toISOString() })));   // sem "obs": a sua anotação continua
@@ -2811,9 +2816,37 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
   /* ---------- Telas ---------- */
   const voltar = "";
   function cartaoImportar() {
-    return `<div class="card"><div class="card-topo"><h2>Importar lives</h2><span class="sub">planilha "Creator LIVE Performance" do TikTok (.xlsx ou .csv)</span></div>
-      <label class="solta" id="livesSolta" for="livesArquivo"><strong>${noCelular() ? "Escolha a planilha" : "Solte a planilha aqui"}</strong><p>${noCelular() ? "Toque e pegue a planilha em Arquivos ou Downloads." : "ou clique para escolher."} Pode importar de novo o mesmo período: live repetida não duplica, só atualiza os números (a sua anotação continua).</p><span class="btn">Escolher arquivo</span><input id="livesArquivo" type="file" accept=".xlsx,.xls,.csv" hidden></label>
-      <p class="frase" id="importStatus"></p></div>`;
+    const ls = (L.lives || []).filter((l) => l.inicio), datas = ls.map((l) => String(l.inicio).slice(0, 10)).sort();
+    const resumo = ls.length ? `Você já tem <b>${num(ls.length)} lives</b> no painel, de ${dataBR(datas[0])} a ${dataBR(datas[datas.length - 1])}.` : "Você ainda não importou nenhuma live.";
+    const arrastar = noCelular() ? "" : '<p class="lv-arraste">ou arraste o arquivo para dentro deste quadro</p>';
+    return `<div class="secao-titulo"><h2>Importar dados das lives</h2></div>
+      <p class="frase" style="margin:-6px 0 0">${resumo} Pode importar o mesmo período de novo sem medo: live repetida não duplica, só atualiza os números, e a sua anotação continua.</p>
+      <div class="grade g2 alto">
+        <div class="card lv-imp" data-imp="desempenho">
+          <div class="card-topo"><span class="lv-num">1</span><h2>Desempenho da LIVE</h2></div>
+          <p class="lv-oque">Uma linha por live: vendas, visualizações, cliques no produto e seguidores. <b>É o que monta os gráficos e a avaliação desta aba.</b></p>
+          <ol class="lv-passos">
+            <li>No TikTok, na parte de <b>LIVE</b>, toque em <b>Exportar</b> e escolha <b>Desempenho da LIVE</b>.</li>
+            <li>Escolha o período (7 ou 30 dias) e baixe. O arquivo começa com <code>Creator-Live-Performance</code>.</li>
+            <li>Clique no botão abaixo e escolha esse arquivo${noCelular() ? " em Arquivos ou Downloads" : " (fica na pasta Downloads)"}.</li>
+          </ol>
+          <label class="btn lv-btn-arq" for="livesArquivo"><svg class="i" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Importar Desempenho da LIVE</label>
+          <input id="livesArquivo" type="file" accept=".xlsx,.xls,.csv" hidden>${arrastar}
+          <p class="frase lv-status" id="importStatus"></p>
+        </div>
+        <div class="card lv-imp" data-imp="historico">
+          <div class="card-topo"><span class="lv-num">2</span><h2>Histórico de LIVE</h2></div>
+          <p class="lv-oque">O histórico das suas lives. <b>Use para trazer lives mais antigas</b> e completar o que não veio no Desempenho.</p>
+          <ol class="lv-passos">
+            <li>No TikTok, na parte de <b>LIVE</b>, toque em <b>Exportar</b> e escolha <b>Histórico de LIVE</b>.</li>
+            <li>Escolha o período e baixe o arquivo.</li>
+            <li>Clique no botão abaixo e escolha esse arquivo.</li>
+          </ol>
+          <label class="btn sec lv-btn-arq" for="livesHist"><svg class="i" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Importar Histórico de LIVE</label>
+          <input id="livesHist" type="file" accept=".xlsx,.xls,.csv" hidden>${arrastar}
+          <p class="frase lv-status" id="statusHist"></p>
+        </div>
+      </div>`;
   }
   function render() {
     if (!el || !el.isConnected) return;
@@ -2973,13 +3006,12 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
     el.querySelectorAll("td[data-celula]").forEach((c) => { c.onclick = () => {
       L.filtro = L.filtro && L.filtro.chave === c.dataset.celula ? null : { chave: c.dataset.celula, nome: c.dataset.nome, rooms: new Set(c.dataset.rooms.split(",")) };
       render(); const r = el.querySelector("#selOrdem"); if (r && L.filtro) r.closest(".card").scrollIntoView({ behavior: "smooth", block: "start" }); }; });
-    const inp = $("#livesArquivo"), solta = $("#livesSolta");
-    if (inp) inp.onchange = () => { if (inp.files[0]) importar(inp.files[0]); };
-    if (solta) {
-      solta.ondragover = (e) => { e.preventDefault(); solta.classList.add("sobre"); };
-      solta.ondragleave = () => solta.classList.remove("sobre");
-      solta.ondrop = (e) => { e.preventDefault(); solta.classList.remove("sobre"); const f = e.dataTransfer.files[0]; if (f) importar(f); };
-    }
+    [["#livesArquivo", "desempenho"], ["#livesHist", "historico"]].forEach(([id, tipo]) => { const inp = $(id); if (inp) inp.onchange = () => { if (inp.files[0]) importar(inp.files[0], tipo); inp.value = ""; }; });
+    el.querySelectorAll(".lv-imp").forEach((q) => {
+      q.ondragover = (e) => { e.preventDefault(); q.classList.add("sobre"); };
+      q.ondragleave = () => q.classList.remove("sobre");
+      q.ondrop = (e) => { e.preventDefault(); q.classList.remove("sobre"); const f = e.dataTransfer.files[0]; if (f) importar(f, q.dataset.imp); };
+    });
     el.querySelectorAll("tr.live-linha").forEach((tr) => {
       const abrir = () => { L.aberta = L.aberta === tr.dataset.room ? null : tr.dataset.room; render(); };
       tr.onclick = abrir; tr.onkeydown = (e) => { if (e.key === "Enter") abrir(); };
