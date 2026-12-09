@@ -349,6 +349,10 @@
       async lives() { return ok(await sb.from("lives").select("room_id,titulo,inicio,fim,duracao_min,gmv,pedidos,dados,obs").order("inicio", { ascending: false }).limit(5000)); },
       async gravarLives(l) { for (let i = 0; i < l.length; i += 500) ok(await sb.from("lives").upsert(l.slice(i, i + 500).map((x) => ({ ...x, user_id: uid })), { onConflict: "user_id,room_id" })); },
       async mudarLive(room, p) { ok(await sb.from("lives").update(p).eq("room_id", room)); },
+      async agendaLives() { return ok(await sb.from("lives_agenda").select("*").order("data").order("hora", { nullsFirst: false })); },
+      async novaLiveAgenda(x) { return ok(await sb.from("lives_agenda").insert({ ...x, user_id: uid }).select("*").single()); },
+      async mudarLiveAgenda(id, p) { ok(await sb.from("lives_agenda").update(p).eq("id", id)); },
+      async apagarLiveAgenda(id) { ok(await sb.from("lives_agenda").delete().eq("id", id)); },
       async referencias() { return ok(await sb.from("referencias").select("*").order("criado_em", { ascending: false })); },
       async salvarReferencia(r) { const x = { id: r.id, link: r.link || "", autor: r.autor || "", texto: r.texto || "", copy: r.copy || "", criado_em: r.criado_em, user_id: uid };
         if (r.produto || r.gravado_em || r.temExtra) { x.produto = r.produto || null; x.gravado_em = r.gravado_em || null; }   // colunas novas: só manda quando usa (banco antigo continua salvando)
@@ -469,6 +473,10 @@
       async lives() { return clone(B.lives || []); },
       async gravarLives(l) { B.lives = B.lives || []; l.forEach((x) => { const i = B.lives.findIndex((y) => y.room_id === x.room_id); if (i > -1) B.lives[i] = { ...B.lives[i], ...clone(x) }; else B.lives.unshift(clone(x)); }); },
       async mudarLive(room, p) { Object.assign((B.lives || []).find((x) => x.room_id === room) || {}, p); },
+      async agendaLives() { return clone(B.agLives || []); },
+      async novaLiveAgenda(x) { B.agLives = B.agLives || []; const n = { status: "planejada", ...clone(x), id: B.id++ }; B.agLives.push(n); return clone(n); },
+      async mudarLiveAgenda(id, p) { Object.assign((B.agLives || []).find((x) => x.id === id) || {}, p); },
+      async apagarLiveAgenda(id) { B.agLives = (B.agLives || []).filter((x) => x.id !== id); },
       async referencias() { return clone(B.refs); },
       async notificacoes() { return clone(B.notifs || []); },
       async novasNotificacoes(l) { B.notifs = B.notifs || []; const out = []; l.forEach((x) => { if (B.notifs.some((y) => y.chave === x.chave)) return; const n = { id: B.id++, criado_em: new Date().toISOString(), lida_em: null, arquivada_em: null, resolvida_em: null, dados: {}, ...clone(x) }; B.notifs.unshift(n); out.push(clone(n)); }); return out; },
@@ -1416,11 +1424,13 @@
       </div>`;
     // cada modelo organiza as mesmas peças do seu jeito
     const ESTRAT = cardEstrategia();
+    let LIVESH = ""; try { LIVESH = await telaLives.cartaoHoje(); } catch (_) {}   // cartão das lives (some se não houver live, meta nem agenda)
+    if (S.tela !== "hoje" || S.vezHoje !== vez) return;
     const COMPOSICAO = {
-      minimal: [KPIS, FAIXA, `<div class="grade g21">${GRAF}${CAT}</div>`, FOCO, `<div class="grade g2">${META}${CANAL}</div>`, PLANO, ESTRAT],
-      editorial: [KPIS, FAIXA, `<div class="grade g21 meta-destaque">${META}${CANAL}</div>`, FOCO, `<div class="grade g21">${GRAF}${CAT}</div>`, PLANO, ESTRAT],
-      glass: [KPIS, FAIXA, `<div class="grade g21">${GRAF}${CAT}</div>`, FOCO, `<div class="grade g2">${META}${CANAL}</div>`, PLANO, ESTRAT],
-      neon: [KPIS, FAIXA, `<div class="grade g21">${GRAF}${CAT}</div>`, `<div class="grade g12 meta-neon">${META}${CANAL}</div>`, FOCO, PLANO, ESTRAT]
+      minimal: [KPIS, FAIXA, `<div class="grade g21">${GRAF}${CAT}</div>`, FOCO, `<div class="grade g2">${META}${CANAL}</div>`, LIVESH, PLANO, ESTRAT],
+      editorial: [KPIS, FAIXA, `<div class="grade g21 meta-destaque">${META}${CANAL}</div>`, LIVESH, FOCO, `<div class="grade g21">${GRAF}${CAT}</div>`, PLANO, ESTRAT],
+      glass: [KPIS, FAIXA, `<div class="grade g21">${GRAF}${CAT}</div>`, FOCO, `<div class="grade g2">${META}${CANAL}</div>`, LIVESH, PLANO, ESTRAT],
+      neon: [KPIS, FAIXA, `<div class="grade g21">${GRAF}${CAT}</div>`, `<div class="grade g12 meta-neon">${META}${CANAL}</div>`, LIVESH, FOCO, PLANO, ESTRAT]
     };
     el.innerHTML = `<div class="hoje hoje-${mod}">` + topo + (COMPOSICAO[mod] || COMPOSICAO.minimal).join("") + "</div>";
     const evr = $("#estratVer"); if (evr) evr.addEventListener("change", () => { S.estratVer = +evr.value || 0; irPara("hoje", true); });
@@ -1789,6 +1799,10 @@
     await carregarRecentes();
     const hoje = hojeISO(), l = S.amostras;
     const vendasDe = (nome) => { const n = nome.toLowerCase().slice(0, 18); return somar(S.pedidos.filter((p) => p.nome.toLowerCase().includes(n))).c; };
+    // Live x vídeo: a mesma busca pelo nome, separada pelo canal do pedido
+    const canaisDe = (nome) => { const n = nome.toLowerCase().slice(0, 18), ps = S.pedidos.filter((p) => p.nome.toLowerCase().includes(n));
+      const lv = somar(ps.filter((p) => /live/i.test(p.tipo_conteudo || ""))).c, vd = somar(ps.filter((p) => /v[ií]deo|video/i.test(p.tipo_conteudo || ""))).c;
+      return lv || vd ? `<br><small class="frase" style="margin:0;white-space:nowrap">live ${real(lv)} · vídeo ${real(vd)}</small>` : ""; };
     el.innerHTML = `<div class="cabeca"><div><h1>Amostras</h1><p>Produtos que você recebeu pra testar e o que fazer com cada um. Dica: mande o print da amostra pro Claude e escreva "cadastra essa amostra no meu painel".</p></div></div>
       <div class="card"><div class="card-topo"><h2>Nova amostra</h2></div>
         <form class="form-linha" id="formAmostra">
@@ -1800,13 +1814,13 @@
           <button class="btn pequeno" type="submit">Adicionar</button>
         </form></div>
       <div class="card"><div class="tabela-caixa"><table><thead><tr><th>Produto</th><th>Recebi</th><th>Postar até</th><th class="num">Custo (R$)</th><th class="num">Comissão já gerada</th><th class="num">Vídeos postados</th><th class="num">Vídeos pra testar</th><th>Decisão</th><th></th></tr></thead><tbody>
-        ${l.map((a) => { const atras = a.decisao === "testando" && a.prazo_postar && a.prazo_postar < hoje; return `<tr><td><div class="td-nome">${esc(a.produto)}</div></td><td>${dataBR(a.recebida_em)}</td><td>${a.prazo_postar ? `<span class="selo ${atras ? "desce" : ""}">${dataBR(a.prazo_postar)}${atras ? " · atrasada" : ""}</span>` : ""}</td><td class="num"><input class="inp inp-tab" type="number" min="0" step="0.01" value="${(+a.custo || 0).toFixed(2)}" data-acao="custo-amostra" data-id="${a.id}" aria-label="Custo de ${esc(a.produto)}"></td><td class="num">${real(vendasDe(a.produto))}</td>
+        ${l.map((a) => { const atras = a.decisao === "testando" && a.prazo_postar && a.prazo_postar < hoje; return `<tr><td><div class="td-nome">${esc(a.produto)}</div></td><td>${dataBR(a.recebida_em)}</td><td>${a.prazo_postar ? `<span class="selo ${atras ? "desce" : ""}">${dataBR(a.prazo_postar)}${atras ? " · atrasada" : ""}</span>` : ""}</td><td class="num"><input class="inp inp-tab" type="number" min="0" step="0.01" value="${(+a.custo || 0).toFixed(2)}" data-acao="custo-amostra" data-id="${a.id}" aria-label="Custo de ${esc(a.produto)}"></td><td class="num">${real(vendasDe(a.produto))}${canaisDe(a.produto)}</td>
           <td class="num">${(() => { const t = testeAmostra(a); return `<input class="inp inp-tab" type="number" min="0" max="200" step="1" value="${t.post}" data-acao="postados-amostra" data-id="${a.id}" aria-label="Vídeos postados de ${esc(a.produto)}" title="Postou pelo celular? Corrija aqui">${t.bateu && a.decisao === "testando" ? `<br><span class="selo ${t.ped ? "sobe" : "desce"}">${t.ped ? "teste concluído" : "pare de testar"}</span>` : ""}`; })()}</td>
           <td class="num"><input class="inp inp-tab" type="number" min="1" max="100" step="1" value="${+a.meta_videos || ""}" placeholder="-" data-acao="meta-amostra" data-id="${a.id}" aria-label="Vídeos pra testar ${esc(a.produto)}"></td>
           <td><select class="inp" data-acao="decisao" data-id="${a.id}" aria-label="Decisão">${Object.entries(DECISOES).map(([k, n]) => `<option value="${k}"${a.decisao === k ? " selected" : ""}>${n}</option>`).join("")}</select></td>
           <td><button class="x" type="button" data-acao="apagar-amostra" data-id="${a.id}" aria-label="Apagar">×</button></td></tr>`; }).join("") || '<tr><td colspan="9"><p class="vazio">Nenhuma amostra cadastrada.</p></td></tr>'}
       </tbody></table></div>
-      <p class="frase">As amostras em "Testando" entram nos testes do plano do dia, a de prazo mais perto primeiro. Comissão já gerada procura o nome do produto nos seus pedidos. Custo, vídeos postados e vídeos pra testar você muda direto na tabela (postou direto pelo celular? corrija o número de postados). Bateu os vídeos pra testar sem venda? O painel avisa pra parar.</p></div>`;
+      <p class="frase">As amostras em "Testando" entram nos testes do plano do dia, a de prazo mais perto primeiro. Comissão já gerada procura o nome do produto nos seus pedidos e mostra quanto veio de live e quanto de vídeo, para ver onde a amostra vende melhor. Custo, vídeos postados e vídeos pra testar você muda direto na tabela (postou direto pelo celular? corrija o número de postados). Bateu os vídeos pra testar sem venda? O painel avisa pra parar.</p></div>`;
     $("#formAmostra").addEventListener("submit", async (e) => {
       e.preventDefault(); const produto = $("#aProd").value.trim(); if (!produto) return;
       const a = await API.novaAmostra({ produto: produto.slice(0, 300), recebida_em: $("#aReceb").value || null, prazo_postar: $("#aPrazo").value || null, custo: Number($("#aCusto").value) || 0, decisao: "testando", ...(+$("#aMeta").value > 0 ? { meta_videos: Math.min(100, Math.round(+$("#aMeta").value)) } : {}) });
@@ -2569,6 +2583,87 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
   async function carregarLives() {
     try { L.lives = await API.lives(); L.semTabela = false; }
     catch (e) { const m = String((e && e.message) || e); L.semTabela = /lives|schema cache|does not exist|relation/i.test(m); if (!L.semTabela) toast("Não consegui ler as lives: " + traduz(e), true); L.lives = []; }
+    try { L.agenda = await API.agendaLives(); L.semAgenda = false; } catch (_) { L.agenda = []; L.semAgenda = true; }
+  }
+
+  /* ---------- Agenda de lives, meta de live e cartão da aba Hoje ---------- */
+  const somaDiasISO = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  // Melhor dia/horário de início pelas vendas por hora (grupos com 2+ lives; senão, o melhor que houver)
+  function melhorHorario() {
+    const cel = {};
+    (L.lives || []).forEach((l) => { if (!l.inicio || !l.duracao_min) return; const d = new Date(l.inicio), fi = FAIXAS_H.findIndex(([a, b]) => d.getHours() >= a && d.getHours() < b), k = `${d.getDay()}-${fi}`;
+      const x = cel[k] || (cel[k] = { dia: d.getDay(), fi, n: 0, min: 0, gmv: 0 }); x.n++; x.min += +l.duracao_min; x.gmv += v(l, "gmv"); });
+    const arr = Object.values(cel).map((x) => ({ ...x, ph: x.min ? x.gmv / (x.min / 60) : 0 })).filter((x) => x.ph > 0);
+    const bons = arr.filter((x) => x.n >= 2), lista = (bons.length ? bons : arr).sort((a, b) => b.ph - a.ph);
+    const dur = agrupar(L.lives || [], faixaDur, ["Até 1 hora", "1 a 2 horas", "2 a 3 horas", "3 horas ou mais"]);
+    return { top: lista.slice(0, 3), dur: dur.melhor };
+  }
+  const DUR_PADRAO = { "Até 1 hora": 60, "1 a 2 horas": 90, "2 a 3 horas": 150, "3 horas ou mais": 180 };
+  // A live planejada que já aconteceu: mesma data e começou até 3h antes/depois do horário marcado
+  function liveFeita(item) {
+    return (L.lives || []).find((l) => String(l.inicio || "").slice(0, 10) === item.data && (!item.hora || Math.abs(new Date(l.inicio) - new Date(`${item.data}T${item.hora}`)) <= 3 * 3600000)) || null;
+  }
+  function statsMesLive() {
+    const m = hojeISO().slice(0, 7), ls = (L.lives || []).filter((l) => mesDaLive(l) === m), t = somaLives(ls);
+    const [a, mm] = m.split("-").map(Number), N = new Date(a, mm, 0).getDate(), dia = +hojeISO().slice(8, 10);
+    const cn = somaCanais(m), tot = cn.live.g + cn.video.g + cn.outro.g;
+    return { m, t, N, dia, ritmo: dia ? t.gmv / dia * N : 0, cn, tot };
+  }
+  function cardMetaLive() {
+    const s = statsMesLive(), meta = +S.perfil.meta_live || 0, p = meta ? Math.min(100, s.t.gmv / meta * 100) : 0, falta = Math.max(0, meta - s.t.gmv), dias = Math.max(1, s.N - s.dia + 1);
+    return `<div class="card"><div class="card-topo"><h2>Meta de live de ${MESES[+s.m.slice(5, 7) - 1]}</h2><span class="sub">GMV das lives (planilha do TikTok)</span></div>
+      ${meta ? `<div class="kpi" style="background:none;padding:0"><div class="val">${real(s.t.gmv)} <small style="display:inline;font-size:14px">de ${real(meta)}</small></div></div>
+        <div class="canal-barra" style="margin:10px 0 8px"><span class="c-live" style="width:${p}%"></span></div>
+        <p class="frase" style="margin-top:0">${pct(p, 0)} da meta · ${falta ? `faltam ${real(falta)} (${real(falta / dias)} por dia até o fim do mês)` : "meta batida! 🎉"} · no ritmo de agora você fecha o mês com <b>${real(s.ritmo)}</b>.</p>` : `<p class="vazio">Defina quanto você quer vender em live neste mês.</p>`}
+      <div class="lives-filtro" style="margin-top:10px"><label class="lbl" for="lvMeta" style="margin:0">Meta de live (R$)</label><input class="inp" id="lvMeta" type="number" min="0" step="100" value="${meta || ""}" placeholder="ex.: 10000" style="min-width:140px;width:140px"><button class="btn pequeno" type="button" data-lv="meta">Salvar</button></div>
+      ${s.tot ? `<p class="frase">Nos pedidos de afiliado deste mês, <b>${pct(s.cn.live.g / s.tot * 100)}</b> das vendas e <b>${real(s.cn.live.c)}</b> de comissão vieram de LIVE.</p>` : ""}</div>`;
+  }
+  function cardAgenda() {
+    if (L.semAgenda) return `<div class="card"><div class="card-topo"><h2>Agenda de lives</h2></div><div class="aviso"><span><b>Falta criar a tabela da agenda no banco.</b> No Supabase, abra SQL Editor &gt; New query, cole o comando da agenda de lives e clique em Run. Depois recarregue a página.</span></div></div>`;
+    const hoje = hojeISO(), mh = melhorHorario(), top = mh.top[0];
+    const proxDia = (d) => { for (let k = 0; k < 7; k++) { const iso = somaDiasISO(hoje, k); if (new Date(iso + "T12:00:00").getDay() === d) return iso; } return hoje; };
+    const sugData = top ? proxDia(top.dia) : hoje, sugHora = top ? `${String(FAIXAS_H[top.fi][0] === 0 ? 0 : FAIXAS_H[top.fi][0]).padStart(2, "0")}:00` : "19:00", sugDur = DUR_PADRAO[mh.dur] || 120;
+    const prodsLive = produtosDe(L.pedidos.filter((p) => p.canal === "live")).slice(0, 40).map((x) => x.nome);
+    const amostras = (S.amostras || []).filter((a) => a.decisao === "testando" || a.decisao === "escalar").map((a) => a.produto);
+    const opcoes = [...new Set([...amostras, ...prodsLive])].slice(0, 60);
+    const itens = (L.agenda || []).slice().sort((a, b) => (a.data + (a.hora || "")).localeCompare(b.data + (b.hora || "")));
+    const futuras = itens.filter((x) => x.data >= hoje && x.status !== "cancelada"), passadas = itens.filter((x) => x.data < hoje || x.status === "cancelada").slice(-6).reverse();
+    const linha = (x) => { const f = liveFeita(x), dSem = SEMANA[new Date(x.data + "T12:00:00").getDay()];
+      const st = x.status === "cancelada" ? '<span class="selo">cancelada</span>' : f ? `<span class="selo sobe">feita · ${real(v(f, "gmv"))}</span>` : x.data < hoje ? '<span class="selo alerta">não encontrei a live</span>' : x.data === hoje ? '<span class="selo novo">hoje</span>' : "";
+      return `<tr><td><b>${dataBR(x.data)}</b> <small>${dSem.slice(0, 3).toLowerCase()}</small></td><td>${x.hora ? x.hora.slice(0, 5) : "—"}</td><td>${x.duracao_min ? horas(x.duracao_min) : "—"}</td><td>${esc(x.produtos || "")}${x.obs ? `<br><small class="frase" style="margin:0">${esc(x.obs)}</small>` : ""}</td><td>${st}</td>
+        <td style="white-space:nowrap">${x.status === "cancelada" ? `<button class="link" type="button" data-lv="reativar" data-id="${x.id}">reativar</button>` : !f && x.data >= hoje ? `<button class="link" type="button" data-lv="cancelar" data-id="${x.id}">cancelar</button>` : ""} <button class="x" type="button" data-lv="apagar" data-id="${x.id}" aria-label="Apagar">×</button></td></tr>`; };
+    return `<div class="card"><div class="card-topo"><h2>Agenda de lives</h2><span class="sub">planeje as próximas lives</span></div>
+      ${top ? `<p class="frase" style="margin:0 0 10px">💡 <b>Melhor horário pelo seu histórico:</b> ${mh.top.map((x, i) => `${i ? " · " : ""}${SEMANA[x.dia]}, ${FAIXAS_H[x.fi][2]} (${real(x.ph)}/h)`).join("")}${mh.dur ? ` · duração que mais vende: <b>${mh.dur.toLowerCase()}</b>` : ""}.</p>` : ""}
+      <form class="form-linha" id="lvForm">
+        <div class="curto" style="flex-basis:150px"><label class="lbl" for="lvData">Dia</label><input class="inp" id="lvData" type="date" value="${sugData}" required></div>
+        <div class="curto" style="flex-basis:110px"><label class="lbl" for="lvHora">Hora</label><input class="inp" id="lvHora" type="time" value="${sugHora}"></div>
+        <div class="curto" style="flex-basis:120px"><label class="lbl" for="lvDur">Duração (min)</label><input class="inp" id="lvDur" type="number" min="5" max="720" step="5" value="${sugDur}"></div>
+        <div style="flex:2 1 240px"><label class="lbl" for="lvProds">Produtos</label><input class="inp" id="lvProds" list="lvProdsLista" placeholder="ex.: Trio de iluminadores, kit infantil"><datalist id="lvProdsLista">${opcoes.map((n) => `<option value="${esc(n)}">`).join("")}</datalist></div>
+        <div style="flex:1 1 180px"><label class="lbl" for="lvObs">Anotação</label><input class="inp" id="lvObs" maxlength="500" placeholder="ex.: cupom de 10%, lançamento"></div>
+        <button class="btn pequeno" type="submit">Agendar live</button>
+      </form>
+      ${futuras.length ? `<div class="tabela-caixa" style="margin-top:12px"><table><thead><tr><th>Dia</th><th>Hora</th><th>Duração</th><th>Produtos</th><th></th><th></th></tr></thead><tbody>${futuras.map(linha).join("")}</tbody></table></div>` : '<p class="vazio" style="margin-top:8px">Nenhuma live agendada.</p>'}
+      ${passadas.length ? `<details style="margin-top:8px"><summary class="lbl" style="cursor:pointer">Lives planejadas que já passaram</summary><div class="tabela-caixa"><table><tbody>${passadas.map(linha).join("")}</tbody></table></div></details>` : ""}
+      <p class="frase">Quando você importar a planilha das lives, o painel marca sozinho as lives planejadas que aconteceram (mesmo dia, até 3h de diferença no horário). Os produtos da lista vêm das suas amostras e do que já vendeu em live.</p></div>`;
+  }
+  // Cartão da aba Hoje: última live, meta de live do mês e próxima live agendada
+  async function cartaoHoje() {
+    if (L.lives === null) await carregarLives();
+    if (L.semTabela) return "";
+    L.pedidos = pedidosDoPainel(); ligarPedidos();
+    const s = statsMesLive(), meta = +S.perfil.meta_live || 0, hoje = hojeISO();
+    const ult = (L.lives || []).filter((l) => l.inicio).sort((a, b) => String(b.inicio).localeCompare(String(a.inicio)))[0];
+    const prox = (L.agenda || []).filter((x) => x.status !== "cancelada" && x.data >= hoje && !liveFeita(x)).sort((a, b) => (a.data + (a.hora || "")).localeCompare(b.data + (b.hora || "")))[0];
+    if (!ult && !meta && !prox) return "";
+    let media = 0; if (ult) { const ini = new Date(ult.inicio); ini.setDate(ini.getDate() - 30); media = somaLives((L.lives || []).filter((l) => new Date(l.inicio) >= ini)).porHora; }
+    const [nota, ph] = ult ? avaliar(ult, media) : ["", 0];
+    const p = meta ? Math.min(100, s.t.gmv / meta * 100) : 0;
+    return `<div class="card"><div class="card-topo"><h2>Lives</h2><span class="espaco"></span><button class="link" type="button" data-tela="lives">Abrir Lives</button></div><div class="live-metricas" style="margin:0">
+      ${ult ? `<div><small>Última live · ${esc(dataHora(ult.inicio))}</small><b>${real(v(ult, "gmv"))}</b><span class="frase" style="margin:0">${horas(ult.duracao_min)} · ${real(ph)}/h · ${num(v(ult, "seguidores"))} seguidores ${nota}</span></div>` : ""}
+      <div><small>GMV de live em ${MESES[+s.m.slice(5, 7) - 1]}</small><b>${real(s.t.gmv)}</b><span class="frase" style="margin:0">${num(s.t.n)} lives · ${horas(s.t.min)} ao vivo${s.tot ? ` · ${pct(s.cn.live.g / s.tot * 100, 0)} das vendas de afiliado` : ""}</span></div>
+      ${meta ? `<div><small>Meta de live</small><b>${pct(p, 0)}</b><div class="canal-barra" style="margin:4px 0"><span class="c-live" style="width:${p}%"></span></div><span class="frase" style="margin:0">${real(s.t.gmv)} de ${real(meta)} · ritmo: ${real(s.ritmo)}</span></div>` : ""}
+      ${prox ? `<div><small>Próxima live</small><b>${dataBR(prox.data)}${prox.hora ? " · " + prox.hora.slice(0, 5) : ""}</b><span class="frase" style="margin:0">${esc(prox.produtos || "sem produtos definidos")}</span></div>` : ""}
+      </div></div>`;
   }
   function pedidosDoPainel() {
     return S.pedidos.filter(valido).map((p) => ({ id: p.pedido_id, canal: canal(p.tipo_conteudo), conteudo: p.conteudo_id || "", g: p.g, c: p.c,
@@ -2760,7 +2855,7 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
       <p class="frase">Vem do extrato de pedidos de afiliado (só pedidos com canal LIVE, pagos ou a receber). "Só em live": o produto não vendeu por vídeo no período, vale testar em vídeo. "Lives": em quantas lives ele vendeu.</p>`
       : `<p class="vazio">Nenhum pedido de LIVE neste período no extrato de pedidos. Importe o extrato na aba <b>Importar</b> do painel.</p>`}</div>`;
 
-    if (!L.lives.length) { el.innerHTML = `${voltar}${cab}${CANAIS}${PRODUTOS}${cartaoImportar()}`; ligar(); return; }
+    if (!L.lives.length) { el.innerHTML = `${voltar}${cab}${cartaoImportar()}<div class="grade g2 alto">${cardMetaLive()}${CANAIS}</div>${cardAgenda()}${PRODUTOS}`; ligar(); return; }
 
     // 2. Números das lives no período
     const cnAnt = per !== "tudo" ? somaCanais(mesAnterior(per)) : null;
@@ -2840,7 +2935,7 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
 
     const DISP = dispersao(ls);
     const GRAFICOS = `${graficoEvolucao(ls)}<div class="grade ${DISP ? "g2" : ""} alto">${mapaCalor(ls)}${DISP}</div>`;
-    el.innerHTML = `${voltar}${cab}${KPIS}${DESTAQUES}${GRAFICOS}${CANAIS}${PRODUTOS}${FUNIL}${RANK}${QUANDO}${MESES_T}${cartaoImportar()}<div class="lv-dica" id="dicaGraf" hidden></div>`;
+    el.innerHTML = `${voltar}${cab}${KPIS}<div class="grade g2 alto">${cardMetaLive()}${DESTAQUES}</div>${cardAgenda()}${GRAFICOS}${CANAIS}${PRODUTOS}${FUNIL}${RANK}${QUANDO}${MESES_T}${cartaoImportar()}<div class="lv-dica" id="dicaGraf" hidden></div>`;
     ligar();
   }
 
@@ -2850,6 +2945,24 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
     const tp = $("#todosProds"); if (tp) tp.onclick = () => { L.todosProds = !L.todosProds; render(); };
     const sm = $("#selMetrica"); if (sm) sm.onchange = () => { L.metrica = sm.value; render(); };
     const lf = $("#limparFiltro"); if (lf) lf.onclick = () => { L.filtro = null; render(); };
+    // Meta de live e agenda de lives
+    el.querySelectorAll("[data-lv]").forEach((b) => { b.onclick = async () => {
+      const acao = b.dataset.lv, id = +b.dataset.id;
+      try {
+        if (acao === "meta") { const val = Math.max(0, +$("#lvMeta").value || 0) || null; await API.salvarPerfil({ meta_live: val }); S.perfil.meta_live = val; toast(val ? "Meta de live salva." : "Meta de live apagada."); }
+        else if (acao === "cancelar") { await API.mudarLiveAgenda(id, { status: "cancelada" }); L.agenda.find((x) => x.id === id).status = "cancelada"; }
+        else if (acao === "reativar") { await API.mudarLiveAgenda(id, { status: "planejada" }); L.agenda.find((x) => x.id === id).status = "planejada"; }
+        else if (acao === "apagar") { if (!confirm("Apagar esta live da agenda?")) return; await API.apagarLiveAgenda(id); L.agenda = L.agenda.filter((x) => x.id !== id); }
+        render();
+      } catch (e) { toast((/meta_live/.test(String(e && e.message)) ? "Falta criar a coluna da meta de live no banco. " : "Não consegui salvar: ") + traduz(e), true); }
+    }; });
+    const fa = $("#lvForm"); if (fa) fa.onsubmit = async (e) => {
+      e.preventDefault();
+      const x = { data: $("#lvData").value, hora: $("#lvHora").value || null, duracao_min: Math.round(+$("#lvDur").value) || null, produtos: $("#lvProds").value.trim().slice(0, 500) || null, obs: $("#lvObs").value.trim().slice(0, 500) || null };
+      if (!x.data) return toast("Escolha o dia da live.", true);
+      try { const n = await API.novaLiveAgenda(x); L.agenda.push(n); toast("Live agendada."); render(); }
+      catch (err) { toast("Não consegui agendar: " + traduz(err), true); }
+    };
     // Dica ao passar o mouse (ou tocar) nos gráficos
     const dica = $("#dicaGraf");
     const mostrar = (e) => { const t = e.target.closest("[data-tip]"); if (!t || !dica) { if (dica) dica.hidden = true; return; } dica.textContent = t.getAttribute("data-tip"); dica.hidden = false;
@@ -2878,12 +2991,14 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
   }
 
   // Abre a aba: as lives são lidas do banco só na primeira vez (e depois de importar)
-  return async function (alvo) {
+  const abrir = async function (alvo) {
     alvo.innerHTML = '<div class="tela-lives"><div class="cabeca"><div><h1>Lives</h1><p>Carregando suas lives...</p></div></div></div>';
     el = alvo.firstElementChild;
-    if (L.lives === null || L.semTabela) await carregarLives();
+    if (L.lives === null || L.semTabela || L.semAgenda) await carregarLives();
     if (S.tela === "lives") render();
   };
+  abrir.cartaoHoje = cartaoHoje;
+  return abrir;
   })();
 
   const DESENHOS = { pedidos: telaPedidos, criar: telaCriar, referencias: telaPastas, hoje: telaHoje, resultados: telaResultados, produtos: telaProdutos, videos: telaVideos, amostras: telaAmostras, importar: telaImportar, lives: telaLives, perfil: telaPerfil, avisos: telaAvisos };
