@@ -1455,6 +1455,7 @@
     const pendVid = d === hoje ? (A.vidsPend || []).filter((v) => v.status === "rascunho") : [];
     const listaVid = [...pendVid.map((v) => [v, true]), ...doDia.map((v) => [v, false])];
     const aGravar = listaVid.filter(([v]) => v.status === "rascunho").length;
+    A.plVids = listaVid.map(([v]) => v);   // o que os botões do checklist marcam
     const itemTarefa = (t, dia, atr) => { const ok = feitaEm(t, dia), passou = !ok && (atr || dia < hoje || (dia === hoje && t.hora && t.hora.slice(0, 5) <= agoraHM));
       return `<li class="pl-item${ok ? " feito" : passou ? " atrasada" : ""}">${caixaTarefa(t, dia)}<span class="pl-hora">${t.hora ? t.hora.slice(0, 5) : ""}</span>
         <span class="pl-txt"><b>${esc(t.titulo)}</b><small>${ok ? "feito ✓" : atr ? `pendente desde ${dataBR(t.data)}` : passou ? "passou do horário · ainda dá tempo" : t.repete && t.repete !== "nao" ? REPETE[t.repete].replace(/ \(.*\)/, "").toLowerCase() : "hoje"}</small></span>
@@ -1464,9 +1465,10 @@
     const pctPl = totalPl ? Math.round(feitosPl / totalPl * 100) : 0;
     const PLANNER = `<div class="pl-progresso"><div><b>${feitosPl} de ${totalPl}</b> feitos ${totalPl && feitosPl === totalPl ? "· dia completo! 🎉" : ""}</div><div class="canal-barra"><span class="c-video" style="width:${pctPl}%"></span></div></div>
       <div class="pl-sec"><p class="lbl">🎬 Gravar vídeos</p>
-        ${listaVid.length ? `<ul class="pl-lista"><li class="pl-item${!aGravar ? " feito" : pendVid.length ? " atrasada" : ""}"><span class="ag-check" aria-hidden="true" data-on="${!aGravar}"></span>
+        ${listaVid.length ? `<ul class="pl-lista"><li class="pl-item${!aGravar ? " feito" : pendVid.length ? " atrasada" : ""}"><button class="ag-check" type="button" data-ag="gravei-todos" aria-pressed="${!aGravar}" aria-label="${aGravar ? "Marcar todos como gravados" : "Desmarcar todos"}" title="${aGravar ? "Marcar todos como gravados" : "Desmarcar todos"}"></button>
           <span class="pl-txt"><b>${aGravar ? `${aGravar} ${aGravar === 1 ? "vídeo" : "vídeos"} para gravar` : "Todos os vídeos gravados"}</b><small>${listaVid.length - aGravar} de ${listaVid.length} gravados${pendVid.length ? ` · ${pendVid.length} ${pendVid.length === 1 ? "ficou" : "ficaram"} de dias anteriores` : ""}</small></span>
-          <button class="btn sec pequeno" type="button" data-tela="videos">Abrir Vídeos</button></li></ul>`
+          <span class="pl-cont"><button class="btn sec pequeno" type="button" data-ag="gravei-menos" aria-label="Desfazer um gravado"${aGravar === listaVid.length ? " disabled" : ""}>−</button><button class="btn pequeno" type="button" data-ag="gravei-mais" aria-label="Marcar mais um como gravado"${aGravar ? "" : " disabled"}>+1 gravado</button></span></li></ul>
+          <div class="ag-atalhos"><button class="link" type="button" data-tela="videos">Ver os produtos em Vídeos</button></div>`
         : `<p class="vazio">Nenhum vídeo lançado ${d === hoje ? "hoje" : "neste dia"}. Use "Lançar no dia" no plano.</p>`}
         <div class="ag-atalhos">${roteiros.length ? `<button class="link" type="button" data-tela="criar">${plural(roteiros.length, "roteiro pronto", "roteiros prontos")} para gravar</button>` : ""}${pastasG.length ? `<button class="link" type="button" data-tela="referencias" title="${esc(pastasG.map((p) => p.nome).join(", "))}">${plural(pastasG.length, "produto", "produtos")} em "Vou gravar"</button>` : ""}</div></div>
       <div class="pl-sec"><p class="lbl">✅ Tarefas</p>
@@ -1498,6 +1500,18 @@
           f.has(dia) ? f.delete(dia) : f.add(dia);
           const novo = [...f].sort().slice(-120);
           await API.mudarTarefa(id, { feitas: novo }); t.feitas = novo;
+        }
+        else if (acao === "gravei-todos" || acao === "gravei-mais" || acao === "gravei-menos") {
+          const vs = A.plVids || [], faltam = vs.filter((v) => v.status === "rascunho"), feitos = vs.filter((v) => v.status === "editado");
+          let alvo = [], novo = "editado";
+          if (acao === "gravei-mais") alvo = faltam.slice(0, 1);
+          else if (acao === "gravei-menos") { alvo = feitos.slice(-1); novo = "rascunho"; }
+          else if (faltam.length) alvo = faltam;
+          else { if (!confirm("Desmarcar todos os vídeos gravados do dia?")) return; alvo = feitos; novo = "rascunho"; }
+          for (const v of alvo) {
+            await API.mudarVideo(v.id, { status: novo });
+            [S.videosHoje, A.vidsPend, A.vidsDia, S.videosDia].forEach((l) => (l || []).forEach((x) => { if (x.id === v.id) x.status = novo; }));
+          }
         }
         else if (acao === "gravei") {
           const v = [...(S.videosHoje || []), ...(A.vidsPend || []), ...(A.vidsDia || [])].find((x) => x.id === id); if (!v) return;

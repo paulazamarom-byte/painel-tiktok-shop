@@ -1059,3 +1059,5 @@ td.calor.ativo { outline: 2px solid var(--cafe); outline-offset: -2px; }
 .ag-check[data-on="true"] { background: #3f9b74; border-color: #3f9b74; }
 .ag-check[data-on="true"]::after { content: ""; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
 span.ag-check { cursor: default; }
+.pl-cont { display: flex; gap: 6px; flex: none; }
+.pl-cont .btn[disabled] { opacity: .4; cursor: default; }
