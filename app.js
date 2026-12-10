@@ -371,6 +371,10 @@
       async pastas() { return ok(await sb.from("ref_pastas").select("*").order("criado_em", { ascending: false })); },
       async salvarPasta(x) { const { id, nome, tipo, situacao, link_shop, comissao, videos, ideias, notas, roteiro, criado_em } = x; ok(await sb.from("ref_pastas").upsert({ id, nome, tipo, situacao, link_shop: link_shop || null, comissao: comissao === "" || comissao == null ? null : +comissao, videos: videos || [], ideias: ideias || [], notas: notas || "", roteiro: roteiro || "", criado_em, user_id: uid }, { onConflict: "id" })); },
       async apagarPasta(id) { ok(await sb.from("ref_pastas").delete().eq("id", id)); },
+      async roteiros() { return ok(await sb.from("roteiros").select("*").order("criado_em", { ascending: false }).limit(2000)); },
+      async novoRoteiro(x) { return ok(await sb.from("roteiros").insert({ ...x, user_id: uid }).select("*").single()); },
+      async mudarRoteiro(id, p) { ok(await sb.from("roteiros").update(p).eq("id", id)); },
+      async apagarRoteiro(id) { ok(await sb.from("roteiros").delete().eq("id", id)); },
       // Avisos: últimos 90 dias. Gravar ignora aviso que já existe (a chave é única por conta)
       async notificacoes() { return ok(await sb.from("notificacoes").select("*").gte("criado_em", new Date(Date.now() - 90 * 864e5).toISOString()).order("criado_em", { ascending: false }).limit(300)); },
       async novasNotificacoes(l) { if (!l.length) return []; return ok(await sb.from("notificacoes").upsert(l.map((x) => ({ ...x, user_id: uid })), { onConflict: "user_id,chave", ignoreDuplicates: true }).select("*")); },
@@ -510,6 +514,10 @@
       async pastas() { return clone(B.pastas || []); },
       async salvarPasta(x) { B.pastas = B.pastas || []; const i = B.pastas.findIndex((y) => y.id === x.id); if (i > -1) B.pastas[i] = clone(x); else B.pastas.unshift(clone(x)); },
       async apagarPasta(id) { B.pastas = (B.pastas || []).filter((y) => y.id !== id); },
+      async roteiros() { return clone(B.roteiros || []); },
+      async novoRoteiro(x) { B.roteiros = B.roteiros || []; const n = { ganchos_alt: [], status: "ideia", ...clone(x), id: B.id++, criado_em: new Date().toISOString() }; B.roteiros.unshift(n); return clone(n); },
+      async mudarRoteiro(id, p) { Object.assign((B.roteiros || []).find((x) => x.id === id) || {}, clone(p)); },
+      async apagarRoteiro(id) { B.roteiros = (B.roteiros || []).filter((x) => x.id !== id); },
       async salvarReferencia(r) { const i = B.refs.findIndex((x) => x.id === r.id); if (i > -1) B.refs[i] = { ...r }; else B.refs.unshift({ ...r }); },
       async apagarReferencia(id) { B.refs = B.refs.filter((x) => x.id !== id); }
     };
@@ -1228,10 +1236,11 @@
     criar: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
     referencias: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 13h8"/>',
     importar: '<path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+    roteiros: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 11h7M9 15h7M9 19h4"/>',
     lives: '<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10.5l5-3v9l-5-3"/><circle cx="7.5" cy="10" r="1.2"/>',
     avisos: '<path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>'
   };
-  const TELAS = [["hoje", "Hoje"], ["avisos", "Avisos"], ["resultados", "Resultados"], ["pedidos", "Pedidos"], ["produtos", "Produtos"], ["videos", "Vídeos"], ["criar", "Criar"], ["referencias", "Referências"], ["amostras", "Amostras"], ["lives", "Lives"], ["importar", "Importar"]];
+  const TELAS = [["hoje", "Hoje"], ["avisos", "Avisos"], ["resultados", "Resultados"], ["pedidos", "Pedidos"], ["produtos", "Produtos"], ["videos", "Vídeos"], ["criar", "Criar"], ["roteiros", "Roteiros"], ["referencias", "Referências"], ["amostras", "Amostras"], ["lives", "Lives"], ["importar", "Importar"]];
   const NOMES = Object.fromEntries([...TELAS, ["perfil", "Meu perfil"]]);
 
   function montarMenu() {
@@ -1255,7 +1264,7 @@
     fecharMenu(); montarMenu(); if (!manterRolagem) window.scrollTo(0, 0);
     const el = $("#conteudo");
     if (manterRolagem) el.style.minHeight = el.offsetHeight + "px";   // segura a altura enquanto redesenha
-    if (tela === "criar" || tela === "referencias") { if (!S.secOk) el.innerHTML = '<p class="vazio">Carregando...</p>'; await carregarSecundarios(); if (S.tela !== tela) return; }
+    if (tela === "criar" || tela === "referencias" || tela === "roteiros") { if (!S.secOk) el.innerHTML = '<p class="vazio">Carregando...</p>'; await carregarSecundarios(); if (S.tela !== tela) return; }
     try { await DESENHOS[tela](el); } catch (e) { console.error(e); el.innerHTML = `<div class="aviso">Não consegui abrir esta tela: ${esc(traduz(e))}</div>`; }
     if (manterRolagem) { el.style.minHeight = ""; window.scrollTo(0, y); }
     agendarSync();
@@ -3296,7 +3305,276 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
   return abrir;
   })();
 
-  const DESENHOS = { pedidos: telaPedidos, criar: telaCriar, referencias: telaPastas, hoje: telaHoje, resultados: telaResultados, produtos: telaProdutos, videos: telaVideos, amostras: telaAmostras, importar: telaImportar, lives: telaLives, perfil: telaPerfil, avisos: telaAvisos };
+  /* ---------- Roteiros: banco de roteiros e ganchos já feitos (cruzar ganchos, marcar o que deu certo e replicar) ---------- */
+  const RT = { lista: null, vids: null, semTabela: false, aba: "roteiros", f: { prod: "", formato: "", status: "", res: "", q: "" }, edit: null, checar: "", aberto: null };
+  const FORMATOS_RT = { tradicional: "Tradicional", frankenstein: "Frankenstein (blocos)", clones: "Clones", personagens: "Personagens / esquete", live: "Live", outro: "Outro" };
+  const TIPOS_G = { dor: "Dor do cliente", pergunta: "Pergunta", resultado: "Resultado primeiro", achado: "Olha o que eu achei", novidade: "Novidade / lançou", preco: "Preço / economia", prova: "Prova / eu testei", curiosidade: "Curiosidade", tendencia: "Tendência / viralizou", outro: "Outro" };
+  const ST_RT = { ideia: "Ideia", gravar: "A gravar", gravado: "Gravado", agendado: "Agendado", postado: "Postado" };
+  const ST_RT_CLS = { ideia: "st-rascunho", gravar: "st-rascunho", gravado: "st-editado", agendado: "st-agendado", postado: "st-postado" };
+  const RES_RT = { vendeu: "Deu certo", medio: "Mais ou menos", nao_vendeu: "Não vendeu" };
+  const USADO_RT = new Set(["gravado", "agendado", "postado"]);
+  const normG = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  const PARADAS_G = new Set("a o e de da do das dos que pra para com um uma uns umas se voce isso esse essa aqui eu meu minha seu sua no na nos nas em ja tem ta to so mais mas por como ele ela olha amiga".split(" "));
+  const palavrasG = (s) => new Set(normG(s).split(" ").filter((w) => w.length > 2 && !PARADAS_G.has(w)));
+  function simG(a, b) {
+    const A = palavrasG(a), B2 = palavrasG(b); if (!A.size || !B2.size) return 0;
+    let n = 0; A.forEach((w) => { if (B2.has(w)) n++; });
+    return n / Math.min(A.size, B2.size) * 0.6 + n / new Set([...A, ...B2]).size * 0.4;
+  }
+  function adivinhaTipo(g) {
+    const t = normG(g);
+    if (!t) return null;
+    if (/\?/.test(g)) return "pergunta";
+    if (/viraliz|gringa|todo mundo ta|febre|trend/.test(t)) return "tendencia";
+    if (/paguei|testei|comprei|usei por|usando ha|fiz o teste/.test(t)) return "prova";
+    if (/lancou|lancamento|novidade|chegou|acabou de sair/.test(t)) return "novidade";
+    if (/preco|barat|metade|desconto|reais|economi|pila/.test(t)) return "preco";
+    if (/^se voce|sua .* (nem|nao)|odeia|cansad|sofre|evita|largou|nao sabe/.test(t)) return "dor";
+    if (/^fiz |resultado|olha como ficou|ficou assim/.test(t)) return "resultado";
+    if (/uau|olha|achei|descobri/.test(t)) return "achado";
+    if (/segredo|ninguem te contou|sabia que|detalhe/.test(t)) return "curiosidade";
+    return "outro";
+  }
+  const idVideoTk = (link) => { const m = String(link || "").match(/video\/(\d{8,25})/); return m ? m[1] : ""; };
+  const stDoVideo = { rascunho: "gravar", editado: "gravado", agendado: "agendado", postado: "postado" };
+  function statusRt(r) {
+    const v = r.video_id && RT.vids ? RT.vids.get(r.video_id) : null;
+    if (v && stDoVideo[v.status]) { const s = stDoVideo[v.status]; return s === "agendado" && v.data && v.data < hojeISO() ? "postado" : s; }
+    return r.status || "ideia";
+  }
+  function vendasRt(r) {
+    if (!r.conteudo_id) return null;
+    const ps = (S.pedidos || []).filter((p) => p.conteudo_id === r.conteudo_id && valido(p));
+    return { ped: new Set(ps.map((p) => p.pedido_id)).size, g: ps.reduce((t, p) => t + p.g, 0), c: ps.reduce((t, p) => t + p.c, 0) };
+  }
+  const altsRt = (r) => (Array.isArray(r.ganchos_alt) ? r.ganchos_alt : []).filter((x) => String(x || "").trim());
+  // Junta todos os ganchos (o principal de cada roteiro + os alternativos) e agrupa os iguais ou quase iguais
+  function bancoGanchos() {
+    const grupos = [];
+    (RT.lista || []).forEach((r) => {
+      const st = statusRt(r), vd = vendasRt(r);
+      const poe = (texto, principal) => {
+        if (!String(texto || "").trim()) return;
+        const k = normG(texto); let g = grupos.find((x) => x.k === k || simG(x.texto, texto) >= 0.85);
+        if (!g) { g = { k, texto: texto.trim(), tipo: principal ? r.gancho_tipo || adivinhaTipo(texto) : adivinhaTipo(texto), usos: 0, ideias: 0, ok: 0, ruim: 0, medio: 0, g: 0, ped: 0, prods: new Set(), ids: new Set() }; grupos.push(g); }
+        g.prods.add(r.produto || "(sem produto)"); g.ids.add(r.id);
+        if (principal && USADO_RT.has(st)) { g.usos++; if (r.resultado === "vendeu") g.ok++; else if (r.resultado === "nao_vendeu") g.ruim++; else if (r.resultado === "medio") g.medio++; if (vd) { g.g += vd.g; g.ped += vd.ped; } }
+        else g.ideias++;
+      };
+      poe(r.gancho, true); altsRt(r).forEach((x) => poe(x, false));
+    });
+    return grupos.sort((a, b) => b.ok - a.ok || b.usos - a.usos || b.g - a.g || a.texto.localeCompare(b.texto));
+  }
+  function parecidosCom(txt, foraId) {
+    if (palavrasG(txt).size < 2) return [];
+    const out = [];
+    (RT.lista || []).forEach((r) => {
+      if (r.id === foraId) return;
+      [[r.gancho, true], ...altsRt(r).map((x) => [x, false])].forEach(([g, principal]) => { const s = simG(txt, g); if (s >= 0.45) out.push({ s, g, principal, r }); });
+    });
+    return out.sort((a, b) => b.s - a.s).slice(0, 6);
+  }
+  function rankingRt(campo, nomes) {
+    const m = {};
+    (RT.lista || []).filter((r) => USADO_RT.has(statusRt(r))).forEach((r) => {
+      const k = (campo === "gancho_tipo" ? r.gancho_tipo || adivinhaTipo(r.gancho) : r[campo]) || "outro";
+      const x = m[k] || (m[k] = { k, n: 0, ok: 0, av: 0, g: 0 }); x.n++; if (r.resultado) x.av++; if (r.resultado === "vendeu") x.ok++; const vd = vendasRt(r); if (vd) x.g += vd.g;
+    });
+    return Object.values(m).sort((a, b) => b.ok - a.ok || b.g - a.g || b.n - a.n).map((x) => ({ ...x, nome: nomes[x.k] || x.k }));
+  }
+  function pedidoReplicar(r) {
+    const vd = vendasRt(r), usados = [...new Set((RT.lista || []).filter((x) => USADO_RT.has(statusRt(x)) && x.gancho).map((x) => x.gancho.trim()))];
+    return [
+      "Quero replicar um roteiro meu de TikTok Shop" + (r.resultado === "vendeu" ? " que deu certo" : "") + ".",
+      "",
+      "PRODUTO NOVO: [escreva aqui o produto novo, o que ele resolve e a faixa de preço]",
+      "",
+      `ROTEIRO BASE (produto: ${r.produto || "-"}; formato: ${FORMATOS_RT[r.formato] || r.formato}; tipo de gancho: ${TIPOS_G[r.gancho_tipo || adivinhaTipo(r.gancho)] || "-"}${r.resultado ? "; resultado: " + RES_RT[r.resultado] : ""}${vd && vd.ped ? `; ${vd.ped} pedidos` : ""})`,
+      r.gancho ? "GANCHO: " + r.gancho : "",
+      r.headline ? "HEADLINE NA TELA: " + r.headline : "",
+      r.corpo ? "CORPO: " + r.corpo : "",
+      r.cta ? "CTA: " + r.cta : "",
+      r.roteiro ? "\nROTEIRO COMPLETO:\n" + r.roteiro : "",
+      "",
+      "Mantenha a mesma estrutura, o mesmo ritmo, o mesmo formato e o mesmo tipo de gancho, trocando tudo para o produto novo. Fale do meu jeito (direto, sacolinha laranja, sem travessão, sem promessa de resultado, sem inventar preço ou desconto: o que não souber, deixe entre colchetes).",
+      "Entregue 3 ganchos novos e 1 roteiro no formato CENA 1 / FALA: / IMAGEM: / TEXTO NA TELA:.",
+      usados.length ? "\nGanchos que eu JÁ USEI (não repita e não faça parecido demais):\n" + usados.map((g) => "- " + g).join("\n") : ""
+    ].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n").trim();
+  }
+  async function copiarTexto(txt, msg) {
+    try { await navigator.clipboard.writeText(txt); toast(msg); }
+    catch (_) { const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); toast(msg); } catch (__) { toast("Não consegui copiar.", true); } ta.remove(); }
+  }
+  // Lê um roteiro colado (formato CENA 1 / FALA:) e separa gancho, corpo, CTA e ganchos extras
+  function lerRoteiroColado(txt) {
+    const rs = separarRoteiros(txt), r = rs[0] || { cenas: [], ganchos: [] }, cs = r.cenas || [];
+    if (!cs.length) return null;
+    const fala = (c) => c.fala || (c.opcoes || [])[0] || "", ult = cs.length > 1 ? cs[cs.length - 1] : null;
+    return {
+      gancho: fala(cs[0]),
+      cta: ult ? fala(ult) : "",
+      corpo: cs.slice(1, ult ? -1 : undefined).map(fala).filter(Boolean).join("\n"),
+      alts: [...(cs[0].opcoes || []).slice(cs[0].fala ? 0 : 1), ...(r.ganchos || [])].filter(Boolean),
+      headline: (cs[0].texto || "").trim()
+    };
+  }
+  async function carregarRoteiros(forcar) {
+    if (RT.lista && !forcar) return;
+    try { RT.lista = await API.roteiros(); RT.semTabela = false; }
+    catch (e) { const m = String((e && e.message) || e); RT.semTabela = /roteiros|schema cache|does not exist|relation/i.test(m); if (!RT.semTabela) toast("Não consegui ler os roteiros: " + traduz(e), true); RT.lista = []; }
+    try { RT.vids = new Map((await API.videos("2000-01-01", "2100-12-31")).map((v) => [v.id, v])); } catch (_) { RT.vids = new Map(); }
+  }
+  function formRoteiro(r) {
+    const prods = [...new Set([...(S.pedidos || []).map((p) => p.nome), ...(S.amostras || []).map((a) => a.produto), ...(RT.lista || []).map((x) => x.produto)].filter(Boolean))].sort((a, b) => a.localeCompare(b)).slice(0, 400);
+    const vids = [...(RT.vids ? RT.vids.values() : [])].sort((a, b) => (b.data + (b.hora || "")).localeCompare(a.data + (a.hora || ""))).slice(0, 120);
+    const sel = (id, obj, v, vazio) => `<select class="inp" id="${id}">${vazio ? `<option value="">${vazio}</option>` : ""}${Object.entries(obj).map(([k, n]) => `<option value="${k}"${v === k ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
+    const stProprio = { ideia: "Ideia", gravar: "A gravar", gravado: "Gravado", postado: "Postado" };
+    return `<div class="card" id="rtForm"><div class="card-topo"><h2>${r.id ? "Editar roteiro" : "Novo roteiro"}</h2><span class="sub">cada roteiro é um vídeo: um gancho, um corpo e um CTA</span></div>
+      <div class="form">
+        <div><label class="lbl" for="rtColar">Colou um roteiro do Claude? (opcional)</label><textarea class="inp" id="rtColar" rows="4" placeholder="Cole aqui o roteiro inteiro (CENA 1 / FALA: ...) e toque em Preencher. O gancho, o corpo, o CTA e os ganchos extras são separados sozinhos.">${esc(r.roteiro || "")}</textarea>
+          <button class="btn sec pequeno" type="button" data-rt="preencher" style="margin-top:6px">Preencher a partir do roteiro</button></div>
+        <div class="dupla">
+          <div><label class="lbl" for="rtProd">Produto</label><input class="inp" id="rtProd" list="rtProds" value="${esc(r.produto || "")}" placeholder="nome do produto"><datalist id="rtProds">${prods.map((p) => `<option value="${esc(p)}">`).join("")}</datalist></div>
+          <div><label class="lbl" for="rtTitulo">Nome curto (opcional)</label><input class="inp" id="rtTitulo" value="${esc(r.titulo || "")}" placeholder="ex.: paleta teste 3"></div>
+        </div>
+        <div class="dupla">
+          <div><label class="lbl" for="rtFormato">Formato</label>${sel("rtFormato", FORMATOS_RT, r.formato || "tradicional")}</div>
+          <div><label class="lbl" for="rtTipo">Tipo do gancho</label>${sel("rtTipo", TIPOS_G, r.gancho_tipo || "", "Descobrir sozinho")}</div>
+        </div>
+        <div><label class="lbl" for="rtGancho">Gancho (o que você fala no começo)</label><textarea class="inp" id="rtGancho" rows="2">${esc(r.gancho || "")}</textarea><div id="rtParecidos"></div></div>
+        <div><label class="lbl" for="rtHeadline">Headline na tela (opcional)</label><input class="inp" id="rtHeadline" value="${esc(r.headline || "")}"></div>
+        <div><label class="lbl" for="rtCorpo">Corpo</label><textarea class="inp" id="rtCorpo" rows="4">${esc(r.corpo || "")}</textarea></div>
+        <div><label class="lbl" for="rtCta">CTA (chamada pra sacolinha)</label><textarea class="inp" id="rtCta" rows="2">${esc(r.cta || "")}</textarea></div>
+        <div><label class="lbl" for="rtAlts">Ganchos extras ainda não usados (um por linha)</label><textarea class="inp" id="rtAlts" rows="3">${esc(altsRt(r).join("\n"))}</textarea></div>
+        <div class="dupla">
+          <div><label class="lbl" for="rtStatus">Situação</label>${sel("rtStatus", stProprio, r.status || "ideia")}</div>
+          <div><label class="lbl" for="rtRes">Resultado</label>${sel("rtRes", RES_RT, r.resultado || "", "Ainda não sei")}</div>
+        </div>
+        <div class="dupla">
+          <div><label class="lbl" for="rtVideo">Vídeo da agenda (opcional)</label><select class="inp" id="rtVideo"><option value="">Nenhum</option>${vids.map((v) => `<option value="${v.id}"${r.video_id === v.id ? " selected" : ""}>${esc(dataBR(v.data))}${v.hora ? " " + esc(v.hora.slice(0, 5)) : ""} · ${esc(String(v.produto || "").slice(0, 40))} · ${esc(v.status)}</option>`).join("")}</select></div>
+          <div><label class="lbl" for="rtLink">Link do vídeo no TikTok (opcional)</label><input class="inp" id="rtLink" value="${esc(r.link_tiktok || "")}" placeholder="https://www.tiktok.com/@.../video/..."></div>
+        </div>
+        <div class="dupla">
+          <div><label class="lbl" for="rtData">Postado em (opcional)</label><input class="inp" id="rtData" type="date" value="${esc(r.data_post || "")}"></div>
+          <div><label class="lbl" for="rtObs">Anotação</label><input class="inp" id="rtObs" value="${esc(r.obs || "")}" placeholder="o que funcionou, o que mudar"></div>
+        </div>
+        <p class="frase" style="margin-top:0">Com o link do TikTok, as vendas desse vídeo aparecem sozinhas aqui (vêm do extrato que você importa). Com o vídeo da agenda, a situação acompanha a agenda.</p>
+        <div class="controles"><button class="btn" type="button" data-rt="salvar">Salvar roteiro</button><button class="btn sec" type="button" data-rt="cancelar">Cancelar</button></div>
+      </div></div>`;
+  }
+  function cartaoRoteiro(r) {
+    const st = statusRt(r), vd = vendasRt(r), tipo = r.gancho_tipo || adivinhaTipo(r.gancho), alts = altsRt(r), aberto = RT.aberto === r.id;
+    const resBtns = Object.entries(RES_RT).map(([k, n]) => `<button class="chip" type="button" data-rt="res" data-id="${r.id}" data-v="${k}" aria-pressed="${r.resultado === k}">${k === "vendeu" ? "✓ " : k === "nao_vendeu" ? "✗ " : ""}${n}</button>`).join("");
+    return `<div class="card rt-card${r.resultado === "vendeu" ? " rt-ok" : r.resultado === "nao_vendeu" ? " rt-ruim" : ""}">
+      <div class="rt-topo"><div><p class="rt-prod">${esc(r.produto || "(sem produto)")}${r.titulo ? ` · <span>${esc(r.titulo)}</span>` : ""}</p>
+        <div class="rt-tags"><span class="st ${ST_RT_CLS[st]}">${ST_RT[st]}</span><span class="selo">${esc(FORMATOS_RT[r.formato] || r.formato)}</span>${tipo ? `<span class="selo">${esc(TIPOS_G[tipo])}</span>` : ""}${r.data_post ? `<span class="selo">${esc(dataBR(r.data_post))}</span>` : ""}${vd ? `<span class="selo rt-vendas">${vd.ped ? `${vd.ped} pedido${vd.ped > 1 ? "s" : ""} · ${real(vd.g)}` : "sem venda ainda"}</span>` : ""}</div></div></div>
+      <p class="rt-gancho">“${esc(r.gancho || "sem gancho")}”</p>
+      ${r.headline ? `<p class="rt-head">Na tela: ${esc(r.headline)}</p>` : ""}
+      ${aberto ? `<div class="rt-det">${r.corpo ? `<p class="lbl">Corpo</p><p>${esc(r.corpo).replace(/\n/g, "<br>")}</p>` : ""}${r.cta ? `<p class="lbl">CTA</p><p>${esc(r.cta)}</p>` : ""}${alts.length ? `<p class="lbl">Ganchos extras (não usados)</p><ul>${alts.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>` : ""}${r.obs ? `<p class="lbl">Anotação</p><p>${esc(r.obs)}</p>` : ""}${r.origem ? `<p class="frase">Origem: ${esc(r.origem)}</p>` : ""}${r.link_tiktok ? `<p><a href="${esc(r.link_tiktok)}" target="_blank" rel="noopener">Abrir vídeo no TikTok</a></p>` : ""}</div>` : alts.length ? `<p class="frase" style="margin:4px 0 0">+ ${alts.length} gancho${alts.length > 1 ? "s" : ""} extra${alts.length > 1 ? "s" : ""}</p>` : ""}
+      <div class="rt-res"><span class="lbl" style="margin:0">Resultado:</span><div class="chips">${resBtns}</div></div>
+      <div class="controles rt-acoes"><button class="btn sec pequeno" type="button" data-rt="abrir" data-id="${r.id}">${aberto ? "Fechar" : "Ver tudo"}</button>${r.roteiro ? `<button class="btn sec pequeno" type="button" data-rt="gravacao" data-id="${r.id}">Roteiro de gravação</button>` : ""}<button class="btn pequeno" type="button" data-rt="replicar" data-id="${r.id}">Replicar</button><button class="btn sec pequeno" type="button" data-rt="editar" data-id="${r.id}">Editar</button><button class="btn sec pequeno" type="button" data-rt="apagar" data-id="${r.id}">Apagar</button></div>
+    </div>`;
+  }
+  function filtrarRt() {
+    const f = RT.f, q = normG(f.q);
+    return (RT.lista || []).filter((r) => (!f.prod || r.produto === f.prod) && (!f.formato || r.formato === f.formato) && (!f.status || statusRt(r) === f.status) && (!f.res || (f.res === "sem" ? !r.resultado : r.resultado === f.res))
+      && (!q || normG([r.produto, r.titulo, r.gancho, r.headline, r.corpo, r.cta, r.obs, ...altsRt(r)].join(" ")).includes(q)));
+  }
+  async function telaRoteiros(el) {
+    if (!RT.lista) el.innerHTML = '<p class="vazio">Carregando os roteiros...</p>';
+    await carregarRoteiros(); if (S.tela !== "roteiros") return;
+    if (RT.semTabela) { el.innerHTML = `<div class="aviso">Falta atualizar o banco do painel para guardar roteiros. No Supabase, abra <b>SQL Editor</b> &gt; <b>New query</b>, cole o arquivo banco.sql e clique em <b>Run</b>.</div>`; return; }
+    const L2 = RT.lista, usados = L2.filter((r) => USADO_RT.has(statusRt(r))), ok = L2.filter((r) => r.resultado === "vendeu"), banco = bancoGanchos();
+    const aba = RT.aba, f = RT.f, prods = [...new Set(L2.map((r) => r.produto).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const kpis = `<div class="grade g4 kpis">
+      <div class="card kpi"><p class="rot">Roteiros guardados</p><div class="val">${L2.length}</div><small>${L2.length - usados.length} ainda não gravados</small></div>
+      <div class="card kpi"><p class="rot">Ganchos no banco</p><div class="val">${banco.length}</div><small>${banco.filter((g) => g.usos).length} já usados em vídeo</small></div>
+      <div class="card kpi"><p class="rot">Vídeos feitos</p><div class="val">${usados.length}</div><small>${usados.filter((r) => !r.resultado).length} sem resultado marcado</small></div>
+      <div class="card kpi"><p class="rot">Deram certo</p><div class="val">${ok.length}</div><small>${usados.length ? pct(ok.length / usados.length * 100) + " dos vídeos feitos" : "marque o resultado de cada vídeo"}</small></div></div>`;
+    const abas = `<div class="chips" role="tablist" style="margin:2px 0 4px">${[["roteiros", `Roteiros (${L2.length})`], ["ganchos", `Banco de ganchos (${banco.length})`], ["certo", "O que deu certo"]].map(([k, n]) => `<button class="chip" type="button" role="tab" data-rt="aba" data-v="${k}" aria-pressed="${aba === k}" aria-selected="${aba === k}">${n}</button>`).join("")}<button class="btn pequeno" type="button" data-rt="novo" style="margin-left:auto">+ Novo roteiro</button></div>`;
+    let corpo = "";
+    if (RT.edit) corpo = formRoteiro(RT.edit);
+    else if (aba === "roteiros") {
+      const lista = filtrarRt(), op = (obj, v) => Object.entries(obj).map(([k, n]) => `<option value="${k}"${v === k ? " selected" : ""}>${esc(n)}</option>`).join("");
+      corpo = `<div class="card"><div class="lives-filtro rt-filtros">
+          <input class="inp busca" id="rtBusca" type="search" placeholder="Buscar palavra no gancho, corpo, produto..." value="${esc(f.q)}">
+          <select class="inp" id="rtFProd"><option value="">Todos os produtos</option>${prods.map((p) => `<option value="${esc(p)}"${f.prod === p ? " selected" : ""}>${esc(p.slice(0, 50))}</option>`).join("")}</select>
+          <select class="inp" id="rtFFormato"><option value="">Todos os formatos</option>${op(FORMATOS_RT, f.formato)}</select>
+          <select class="inp" id="rtFStatus"><option value="">Todas as situações</option>${op(ST_RT, f.status)}</select>
+          <select class="inp" id="rtFRes"><option value="">Qualquer resultado</option>${op({ ...RES_RT, sem: "Sem resultado marcado" }, f.res)}</select>
+        </div>${(S.refs || []).some((x) => x.copy && !L2.some((r) => r.origem === "criar:" + x.id)) ? `<p class="frase">Tem copy pronta na aba Criar que ainda não está aqui. <button class="link" type="button" data-rt="trazer-criar">Trazer para o banco</button></p>` : ""}</div>
+        ${lista.length ? `<div class="grade g2 rt-lista">${lista.map(cartaoRoteiro).join("")}</div>` : `<p class="vazio">${L2.length ? "Nenhum roteiro com esses filtros." : "Nenhum roteiro guardado ainda. Toque em + Novo roteiro."}</p>`}`;
+    } else if (aba === "ganchos") {
+      const parec = RT.checar ? parecidosCom(RT.checar) : [];
+      corpo = `<div class="card"><div class="card-topo"><h2>Esse gancho eu já usei?</h2><span class="sub">escreva um gancho novo e veja os parecidos que já estão no banco</span></div>
+          <input class="inp" id="rtChecar" value="${esc(RT.checar)}" placeholder="ex.: Se você odeia protetor pesado, olha essa textura">
+          <div id="rtChecarRes">${RT.checar ? (parec.length ? `<ul class="rt-parec">${parec.map((p) => `<li><b>${Math.round(p.s * 100)}% parecido:</b> “${esc(p.g)}” <span class="frase">· ${esc(p.r.produto || "")} · ${p.principal ? ST_RT[statusRt(p.r)] : "gancho extra não usado"}${p.r.resultado ? " · " + RES_RT[p.r.resultado] : ""}</span></li>`).join("")}</ul>` : `<p class="frase">Nada parecido no banco. Gancho novo!</p>`) : ""}</div></div>
+        <div class="card"><div class="card-topo"><h2>Todos os ganchos</h2><span class="sub">os iguais ficam juntos; os que deram certo vêm primeiro</span></div>
+          <div class="tabela-caixa"><table class="rt-tabela"><thead><tr><th>Gancho</th><th>Tipo</th><th>Usado</th><th>Resultado</th><th>Vendas</th><th>Produtos</th></tr></thead><tbody>
+          ${banco.map((g) => `<tr><td>“${esc(g.texto)}”</td><td>${esc(TIPOS_G[g.tipo] || "")}</td><td>${g.usos ? `${g.usos}x` : '<span class="frase">ainda não</span>'}</td><td>${[g.ok ? `✓ ${g.ok}` : "", g.medio ? `~ ${g.medio}` : "", g.ruim ? `✗ ${g.ruim}` : ""].filter(Boolean).join(" ") || "-"}</td><td>${g.ped ? `${g.ped} ped. · ${real(g.g)}` : "-"}</td><td>${esc([...g.prods].map((p) => p.slice(0, 28)).join(", "))}</td></tr>`).join("") || '<tr><td colspan="6" class="vazio">Sem ganchos ainda.</td></tr>'}
+          </tbody></table></div></div>`;
+    } else {
+      const tabela = (titulo, linhas) => `<div class="card"><div class="card-topo"><h2>${titulo}</h2><span class="sub">só vídeos já feitos</span></div>${linhas.length ? `<div class="tabela-caixa"><table class="rt-tabela"><thead><tr><th></th><th>Vídeos</th><th>Com resultado</th><th>Deram certo</th><th>Vendas</th></tr></thead><tbody>${linhas.map((x) => `<tr><td><b>${esc(x.nome)}</b></td><td>${x.n}</td><td>${x.av}</td><td>${x.ok}${x.av ? ` (${pct(x.ok / x.av * 100)})` : ""}</td><td>${x.g ? real(x.g) : "-"}</td></tr>`).join("")}</tbody></table></div>` : '<p class="vazio">Ainda sem vídeos feitos.</p>'}</div>`;
+      corpo = `<div class="grade g2">${tabela("Por tipo de gancho", rankingRt("gancho_tipo", TIPOS_G))}${tabela("Por formato", rankingRt("formato", FORMATOS_RT))}</div>
+        <div class="card"><div class="card-topo"><h2>Para replicar</h2><span class="sub">roteiros marcados como “deu certo”</span></div>${ok.length ? `<ul class="rt-parec">${ok.map((r) => `<li><b>${esc(r.produto)}</b>: “${esc(r.gancho)}” <button class="link" type="button" data-rt="replicar" data-id="${r.id}">copiar pedido pro Claude</button></li>`).join("")}</ul>` : '<p class="vazio">Quando um vídeo vender, marque “Deu certo” no roteiro dele. Ele aparece aqui com o botão de replicar.</p>'}
+        <p class="frase">A conta fica boa com o tempo: marque o resultado de cada vídeo uns 3 dias depois de postar. Com o link do TikTok no roteiro, as vendas entram sozinhas quando você importa o extrato.</p></div>`;
+    }
+    el.innerHTML = `<div class="tela-roteiros"><div class="secao-titulo"><h2>Roteiros</h2></div><p class="frase" style="margin:0">Seu banco de roteiros e ganchos: veja o que já usou, marque o que deu certo e replique.</p>${kpis}${abas}${corpo}</div>`;
+    ligarRoteiros(el);
+  }
+  function lerFormRt() {
+    const v = (id) => ($("#" + id) ? $("#" + id).value.trim() : ""), link = v("rtLink"), gancho = v("rtGancho");
+    return {
+      produto: v("rtProd"), titulo: v("rtTitulo"), formato: v("rtFormato") || "tradicional", gancho, gancho_tipo: v("rtTipo") || adivinhaTipo(gancho),
+      headline: v("rtHeadline"), corpo: v("rtCorpo"), cta: v("rtCta"), ganchos_alt: v("rtAlts").split("\n").map((x) => x.trim()).filter(Boolean),
+      roteiro: v("rtColar"), status: v("rtStatus") || "ideia", resultado: v("rtRes") || null, video_id: v("rtVideo") ? +v("rtVideo") : null,
+      link_tiktok: link || null, conteudo_id: idVideoTk(link) || (RT.edit && RT.edit.link_tiktok === link ? RT.edit.conteudo_id : null) || null, data_post: v("rtData") || null, obs: v("rtObs")
+    };
+  }
+  function ligarRoteiros(el) {
+    const redesenha = () => telaRoteiros(el);
+    const liga = (id, ev, fn) => { const x = $("#" + id); if (x) x[ev] = fn; };
+    liga("rtBusca", "oninput", (e) => { RT.f.q = e.target.value; clearTimeout(RT.tq); RT.tq = setTimeout(() => { redesenha().then(() => { const b = $("#rtBusca"); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }); }, 350); });
+    [["rtFProd", "prod"], ["rtFFormato", "formato"], ["rtFStatus", "status"], ["rtFRes", "res"]].forEach(([id, k]) => liga(id, "onchange", (e) => { RT.f[k] = e.target.value; redesenha(); }));
+    liga("rtChecar", "oninput", (e) => { RT.checar = e.target.value; clearTimeout(RT.tc); RT.tc = setTimeout(() => { redesenha().then(() => { const b = $("#rtChecar"); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }); }, 400); });
+    const mostraParecidos = () => { const g = $("#rtGancho"), box = $("#rtParecidos"); if (!g || !box) return; const p = parecidosCom(g.value, RT.edit && RT.edit.id); box.innerHTML = p.length ? `<p class="rt-alerta">Parecido com gancho que já está no banco:</p><ul class="rt-parec">${p.slice(0, 3).map((x) => `<li>“${esc(x.g)}” <span class="frase">· ${esc(x.r.produto || "")} · ${x.principal ? ST_RT[statusRt(x.r)] : "extra"}${x.r.resultado ? " · " + RES_RT[x.r.resultado] : ""}</span></li>`).join("")}</ul>` : ""; };
+    liga("rtGancho", "oninput", () => { clearTimeout(RT.tg); RT.tg = setTimeout(mostraParecidos, 300); });
+    if ($("#rtGancho")) mostraParecidos();
+    el.querySelectorAll("[data-rt]").forEach((b) => { b.onclick = async () => {
+      const a = b.dataset.rt, id = +b.dataset.id, r = (RT.lista || []).find((x) => x.id === id);
+      try {
+        if (a === "aba") { RT.aba = b.dataset.v; RT.edit = null; redesenha(); }
+        else if (a === "novo") { RT.edit = { formato: "tradicional", status: "ideia", ganchos_alt: [] }; redesenha().then(() => { const x = $("#rtForm"); if (x) x.scrollIntoView({ behavior: "smooth" }); }); }
+        else if (a === "editar" && r) { RT.edit = { ...r }; redesenha().then(() => { const x = $("#rtForm"); if (x) x.scrollIntoView({ behavior: "smooth" }); }); }
+        else if (a === "cancelar") { RT.edit = null; redesenha(); }
+        else if (a === "abrir") { RT.aberto = RT.aberto === id ? null : id; redesenha(); }
+        else if (a === "gravacao" && r) abrirRoteiro(r.roteiro, r.produto);
+        else if (a === "replicar" && r) copiarTexto(pedidoReplicar(r), "Pedido copiado. Cole no Claude, troque o PRODUTO NOVO e traga o roteiro pra cá.");
+        else if (a === "res" && r) { const v = r.resultado === b.dataset.v ? null : b.dataset.v, mud = { resultado: v }; if (v && !r.video_id && !USADO_RT.has(r.status)) mud.status = "postado"; await API.mudarRoteiro(id, mud); Object.assign(r, mud); toast(v ? "Resultado marcado: " + RES_RT[v] + "." : "Resultado tirado."); redesenha(); }
+        else if (a === "apagar" && r) { if (!confirm("Apagar este roteiro do banco?\n\n“" + (r.gancho || "").slice(0, 120) + "”")) return; await API.apagarRoteiro(id); RT.lista = RT.lista.filter((x) => x.id !== id); toast("Roteiro apagado."); redesenha(); }
+        else if (a === "preencher") {
+          const p = lerRoteiroColado($("#rtColar").value); if (!p) { toast("Não achei as cenas. O roteiro precisa ter CENA 1 / FALA:.", true); return; }
+          const put = (idc, val) => { const x = $("#" + idc); if (x && val && !x.value.trim()) x.value = val; };
+          put("rtGancho", p.gancho); put("rtCorpo", p.corpo); put("rtCta", p.cta); put("rtHeadline", p.headline);
+          const al = $("#rtAlts"); if (al && p.alts.length) al.value = [...new Set([...al.value.split("\n").map((x) => x.trim()).filter(Boolean), ...p.alts])].join("\n");
+          mostraParecidos(); toast("Preenchido. Confira e salve.");
+        }
+        else if (a === "salvar") {
+          const x = lerFormRt(); if (!x.gancho && !x.roteiro) { toast("Escreva pelo menos o gancho.", true); return; }
+          if (RT.edit && RT.edit.id) { await API.mudarRoteiro(RT.edit.id, x); Object.assign(RT.lista.find((y) => y.id === RT.edit.id) || {}, x); }
+          else { const n = await API.novoRoteiro(x); RT.lista.unshift(n); }
+          RT.edit = null; RT.aba = "roteiros"; toast("Roteiro salvo no banco."); redesenha();
+        }
+        else if (a === "trazer-criar") {
+          const novos = (S.refs || []).filter((x) => x.copy && !RT.lista.some((r2) => r2.origem === "criar:" + x.id)).map((x) => { const p = lerRoteiroColado(x.copy) || {}; return { produto: x.produto || "", formato: "tradicional", gancho: p.gancho || "", gancho_tipo: adivinhaTipo(p.gancho), corpo: p.corpo || "", cta: p.cta || "", headline: p.headline || "", ganchos_alt: p.alts || [], roteiro: x.copy, status: x.gravado_em ? "gravado" : "gravar", origem: "criar:" + x.id, obs: x.link ? "referência: " + x.link : "" }; });
+          for (const n of novos) RT.lista.unshift(await API.novoRoteiro(n));
+          toast(novos.length + (novos.length === 1 ? " roteiro trazido." : " roteiros trazidos.")); redesenha();
+        }
+      } catch (e) { toast("Não consegui salvar: " + traduz(e), true); }
+    }; });
+  }
+
+  const DESENHOS = { roteiros: telaRoteiros, pedidos: telaPedidos, criar: telaCriar, referencias: telaPastas, hoje: telaHoje, resultados: telaResultados, produtos: telaProdutos, videos: telaVideos, amostras: telaAmostras, importar: telaImportar, lives: telaLives, perfil: telaPerfil, avisos: telaAvisos };
 
   /* =============================================================
      CLIQUES (um ouvinte só para o painel)

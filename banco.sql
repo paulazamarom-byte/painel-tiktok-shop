@@ -203,11 +203,38 @@ create table if not exists public.notificacoes (
 );
 create index if not exists notificacoes_user_data on public.notificacoes (user_id, criado_em desc);
 
+-- 10. ROTEIROS: banco de roteiros e ganchos já feitos (aba Roteiros), para cruzar ganchos e replicar o que vendeu
+create table if not exists public.roteiros (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  conta       text not null default '',
+  produto     text not null default '' check (char_length(produto) <= 300),
+  titulo      text not null default '' check (char_length(titulo) <= 200),
+  formato     text not null default 'tradicional' check (formato in ('tradicional', 'frankenstein', 'clones', 'personagens', 'live', 'outro')),
+  gancho      text not null default '' check (char_length(gancho) <= 600),
+  gancho_tipo text check (gancho_tipo in ('dor', 'pergunta', 'resultado', 'achado', 'novidade', 'preco', 'prova', 'curiosidade', 'tendencia', 'outro')),
+  headline    text not null default '' check (char_length(headline) <= 300),
+  corpo       text not null default '' check (char_length(corpo) <= 6000),
+  cta         text not null default '' check (char_length(cta) <= 1000),
+  ganchos_alt jsonb not null default '[]'::jsonb,
+  roteiro     text not null default '' check (char_length(roteiro) <= 20000),
+  status      text not null default 'ideia' check (status in ('ideia', 'gravar', 'gravado', 'postado')),
+  resultado   text check (resultado in ('vendeu', 'medio', 'nao_vendeu')),
+  video_id    bigint references public.videos (id) on delete set null,
+  link_tiktok text check (char_length(link_tiktok) <= 400),
+  conteudo_id text check (char_length(conteudo_id) <= 40),
+  data_post   date,
+  origem      text not null default '' check (char_length(origem) <= 400),
+  obs         text not null default '' check (char_length(obs) <= 4000),
+  criado_em   timestamptz not null default now()
+);
+create index if not exists roteiros_user on public.roteiros (user_id, criado_em desc);
+
 -- Segurança igual em todas: o aluno só vê e mexe no que é dele
 do $$
 declare t text;
 begin
-  foreach t in array array['pedidos', 'produtos', 'importacoes', 'videos', 'amostras', 'referencias', 'ref_pastas', 'notificacoes'] loop
+  foreach t in array array['pedidos', 'produtos', 'importacoes', 'videos', 'amostras', 'referencias', 'ref_pastas', 'notificacoes', 'roteiros'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists "so o dono" on public.%I', t);
     execute format('create policy "so o dono" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t);
@@ -217,9 +244,9 @@ end $$;
 -- Libera as tabelas para o painel logado (vale mesmo se "Grant API access to new tables" ficou desmarcado).
 -- Quem garante que cada um só vê o que é seu são as travas (RLS) acima.
 grant usage on schema public to authenticated;
-grant select, insert, update, delete on public.perfis, public.pedidos, public.produtos, public.importacoes, public.videos, public.amostras, public.referencias, public.ref_pastas, public.notificacoes to authenticated;
+grant select, insert, update, delete on public.perfis, public.pedidos, public.produtos, public.importacoes, public.videos, public.amostras, public.referencias, public.ref_pastas, public.notificacoes, public.roteiros to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
-revoke all on public.perfis, public.pedidos, public.produtos, public.importacoes, public.videos, public.amostras, public.referencias, public.ref_pastas, public.notificacoes from anon;
+revoke all on public.perfis, public.pedidos, public.produtos, public.importacoes, public.videos, public.amostras, public.referencias, public.ref_pastas, public.notificacoes, public.roteiros from anon;
 
 -- Se você criou o seu usuário ANTES de rodar este arquivo, o perfil nasce aqui
 insert into public.perfis (user_id, email)

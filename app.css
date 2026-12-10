@@ -1061,3 +1061,32 @@ td.calor.ativo { outline: 2px solid var(--cafe); outline-offset: -2px; }
 span.ag-check { cursor: default; }
 .pl-cont { display: flex; gap: 6px; flex: none; }
 .pl-cont .btn[disabled] { opacity: .4; cursor: default; }
+
+/* ---------- Roteiros (banco de roteiros e ganchos) ---------- */
+.tela-roteiros { display: grid; gap: 16px; }
+.rt-filtros { flex-wrap: wrap; gap: 8px; }
+.rt-filtros .inp { width: auto; min-width: 150px; flex: 1 1 160px; }
+.rt-filtros .busca { max-width: none; flex: 2 1 240px; }
+.rt-lista { align-items: start; }
+.rt-card { display: grid; gap: 8px; border-left: 4px solid transparent; }
+.rt-card.rt-ok { border-left-color: var(--verde); }
+.rt-card.rt-ruim { border-left-color: var(--muted); opacity: .92; }
+.rt-prod { margin: 0 0 6px; font-weight: 700; font-size: 14px; overflow-wrap: anywhere; }
+.rt-prod span { font-weight: 500; color: var(--muted); }
+.rt-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rt-tags .selo, .rt-tags .st { margin: 0; cursor: default; }
+.rt-vendas { background: var(--verde-bg); color: var(--verde); }
+.rt-gancho { margin: 2px 0 0; font-size: 16px; font-weight: 600; line-height: 1.35; }
+.rt-head { margin: 0; font-size: 13px; color: var(--muted); }
+.rt-det { display: grid; gap: 4px; font-size: 14px; }
+.rt-det p, .rt-det ul { margin: 0 0 4px; }
+.rt-det .lbl { margin-top: 6px; }
+.rt-res { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rt-acoes { flex-wrap: wrap; gap: 6px; }
+.rt-parec { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }
+.rt-alerta { margin: 8px 0 0; font-size: 13px; font-weight: 700; color: var(--destaque-txt); }
+.rt-tabela { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.rt-tabela th { text-align: left; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--linha, rgba(127,127,127,.25)); white-space: nowrap; }
+.rt-tabela td { padding: 9px 10px; border-bottom: 1px solid var(--linha, rgba(127,127,127,.15)); vertical-align: top; }
+.rt-tabela td:first-child { min-width: 220px; }
+@media (max-width: 640px) { .rt-filtros .inp { flex: 1 1 100%; } .rt-gancho { font-size: 15px; } .tela-roteiros .kpis { grid-template-columns: 1fr 1fr; gap: 10px; } .tela-roteiros .kpi small { font-size: 11px; } }
