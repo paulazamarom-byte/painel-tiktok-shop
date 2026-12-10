@@ -20,6 +20,8 @@ const permitido = (u: string) => {
   } catch { return false; }
 };
 
+const motivo = (st: number) => st === 429 ? "o Google está limitando os acessos do servidor agora (erro 429)" : st === 404 ? "o Google não encontrou esta agenda (erro 404): use o endereço secreto" : `o Google recusou (erro ${st})`;
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
@@ -33,7 +35,7 @@ Deno.serve(async (req) => {
     if (isNaN(+ini) || isNaN(+fim) || fim <= ini || +fim - +ini > 45 * 864e5) return resposta({ erro: "Intervalo de datas inválido." }, 400);
 
     const { data: perfil } = await sb.from("perfis").select("agenda_ics").eq("user_id", u.user.id).maybeSingle();
-    const links = String(perfil?.agenda_ics || "").split(/\s+/).filter(Boolean).filter((l, i, a) => a.indexOf(l) === i).slice(0, 10);
+    const links = String(perfil?.agenda_ics || "").split(/\s+/).filter(Boolean).slice(0, 10);   // mesma ordem do painel (a cor de cada agenda depende dela)
     if (!links.length) return resposta({ eventos: [], semLink: true });
 
     const eventos: Record<string, unknown>[] = [], erros: string[] = [], agendas: Record<string, unknown>[] = [];
@@ -41,7 +43,7 @@ Deno.serve(async (req) => {
       if (!permitido(link)) { erros.push(`O link ${n + 1} não é um endereço do Google Agenda.`); agendas.push({ n, ok: false, erro: "não é um link do Google Agenda" }); continue; }
       try {
       const r = await fetch(link);
-      if (!r.ok) { erros.push(`O Google não abriu o link ${n + 1} (erro ${r.status}). Confira se copiou o "Endereço secreto no formato iCal".`); agendas.push({ n, ok: false, erro: `o Google recusou (erro ${r.status})` }); continue; }
+      if (!r.ok) { erros.push(`O Google não abriu o link ${n + 1} (erro ${r.status}). Confira se copiou o "Endereço secreto no formato iCal".`); agendas.push({ n, ok: false, erro: motivo(r.status), status: r.status }); continue; }
       const cal = new ICAL.Component(ICAL.parse(await r.text()));
       const nomeAgenda = String(cal.getFirstPropertyValue("x-wr-calname") || "").slice(0, 80);
       agendas.push({ n, ok: true, nome: nomeAgenda });

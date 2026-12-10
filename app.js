@@ -491,9 +491,14 @@
       async novaTarefa(x) { B.tarefas = B.tarefas || []; const n = { feitas: [], ...clone(x), id: B.id++ }; B.tarefas.push(n); return clone(n); },
       async mudarTarefa(id, p) { Object.assign((B.tarefas || []).find((x) => x.id === id) || {}, clone(p)); },
       async apagarTarefa(id) { B.tarefas = (B.tarefas || []).filter((x) => x.id !== id); },
-      async agendaGoogle(ini) {
+      async agendaGoogle(ini, fim) {
         if (!S.perfil.agenda_ics) return { eventos: [], semLink: true };
-        const d = new Date(ini), dia = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, h = (x) => new Date(`${dia}T${x}:00`).toISOString();
+        const dias = []; for (let d = new Date(ini); d < new Date(fim); d.setDate(d.getDate() + 1)) dias.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+        const ls0 = String(S.perfil.agenda_ics).split(/\s+/).filter(Boolean), nomes0 = ["Trabalho", "Pessoal", "Família", "Academia"];
+        return { agendas: ls0.map((_, n) => ({ n, ok: true, nome: nomes0[n] || `Agenda ${n + 1}` })), eventos: dias.flatMap((dia) => (this.agendaGoogleDia(dia).eventos)) };
+      },
+      agendaGoogleDia(dia) {
+        const h = (x) => new Date(`${dia}T${x}:00`).toISOString();
         const ls = String(S.perfil.agenda_ics).split(/\s+/).filter(Boolean), nomes = ["Trabalho", "Pessoal", "Família", "Academia"];
         const ev = [{ titulo: "Reunião com a agência", inicio: h("10:00"), fim: h("11:00"), dia_todo: false, local: "Google Meet", n: 0 }, { titulo: "Academia", inicio: h("18:30"), fim: h("19:30"), dia_todo: false, local: "", n: 1 }, { titulo: "Aniversário da Ana", inicio: dia, fim: dia, dia_todo: true, local: "", n: 2 }].filter((e) => e.n < ls.length);
         return { eventos: ev.map((e) => ({ ...e, agenda: nomes[e.n] })), agendas: ls.map((_, n) => ({ n, ok: true, nome: nomes[n] || `Agenda ${n + 1}` })) };
@@ -1391,18 +1396,25 @@
     return t.repete === "diario" || (t.repete === "uteis" && w >= 1 && w <= 5) || (t.repete === "semanal" && w === (t.dia_semana ?? diaSemanaDe(t.data || d)));
   }
   const feitaEm = (t, d) => (t.feitas || []).includes(d);
+  function buscarGoogle(ini, fim) {
+    const A = S.ag || (S.ag = { google: {} });
+    if (A.gPend) return A.gPend;
+    A.gPend = API.agendaGoogle(new Date(ini + "T00:00:00").toISOString(), new Date(somaDias(fim, 1) + "T00:00:00").toISOString())
+      .then((r) => { A.gjan = { ini, fim, em: Date.now(), ...r }; }).catch((e) => { A.gjan = { ini, fim, em: Date.now(), eventos: [], erro: traduz(e) }; })
+      .finally(() => { A.gPend = null; });
+    return A.gPend;
+  }
   async function dadosAgenda(d) {
     const hoje = hojeISO(), A = S.ag || (S.ag = { google: {} });
     const tarefas = A.tarefas ? null : API.tarefas().then((x) => { A.tarefas = x; A.semTarefas = false; }).catch(() => { A.tarefas = []; A.semTarefas = true; });
     const lives = A.lives ? null : API.agendaLives().then((x) => { A.lives = x; }).catch(() => { A.lives = []; });
     const vids = d === hoje ? Promise.resolve(S.videosHoje || []) : API.videos(d, d).catch(() => []);
-    const g = A.google[d];
-    const google = S.perfil.agenda_ics && !(g && Date.now() - g.em < 10 * 60000)
-      ? API.agendaGoogle(new Date(d + "T00:00:00").toISOString(), new Date(somaDias(d, 1) + "T00:00:00").toISOString()).then((r) => { A.google[d] = { em: Date.now(), ...r }; }).catch((e) => { A.google[d] = { em: Date.now(), eventos: [], erro: traduz(e) }; })
-      : null;
+    // Google: busca 2 semanas de uma vez e guarda por 30 min (poucos pedidos ao Google; trocar de dia não busca de novo)
+    const g = A.gjan, cobre = g && g.ini <= d && d <= g.fim && Date.now() - g.em < 30 * 60000;
+    const google = S.perfil.agenda_ics && !cobre ? buscarGoogle(somaDias(d, -2), somaDias(d, 12)) : null;
     const sec = S.secOk ? null : carregarSecundarios().catch(() => {});
     const [videos] = await Promise.all([vids, tarefas, lives, google, sec]);
-    return { videos, google: S.perfil.agenda_ics ? A.google[d] || { eventos: [] } : null };
+    return { videos, google: S.perfil.agenda_ics ? A.gjan || { eventos: [] } : null };
   }
   async function desenharAgendaDia() {
     const caixa = $("#agendaDia"); if (!caixa) return;
@@ -1467,7 +1479,7 @@
       const acao = b.dataset.ag, id = +b.dataset.id;
       try {
         if (acao === "dia") { S.diaAg = b.dataset.v === "0" ? hojeISO() : somaDias(d, +b.dataset.v); }
-        else if (acao === "atualizar") { delete A.google[d]; A.lives = null; }
+        else if (acao === "atualizar") { A.gjan = null; A.lives = null; }
         else if (acao === "feito") {
           const t = A.tarefas.find((x) => x.id === id), dia = b.dataset.dia, f = new Set(t.feitas || []);
           f.has(dia) ? f.delete(dia) : f.add(dia);
@@ -2086,13 +2098,13 @@
     // Google Agenda: uma agenda por vez; cada link vira uma linha com o nome (vindo do Google), a cor e o botão de tirar
     const salvarLinks = async (links, msg) => {
       const v = links.slice(0, 10).join(" ") || null;
-      try { await API.salvarPerfil({ agenda_ics: v }); S.perfil.agenda_ics = v; if (S.ag) S.ag.google = {}; toast(msg); telaPerfil(el); return true; }
+      try { await API.salvarPerfil({ agenda_ics: v }); S.perfil.agenda_ics = v; if (S.ag) S.ag.gjan = null; toast(msg); telaPerfil(el); return true; }
       catch (er) { toast((/agenda_ics/.test(String(er && er.message)) ? "Falta criar o campo do Google Agenda no banco. " : "Não consegui salvar: ") + traduz(er), true); return false; }
     };
     const desenharAgendas = (info) => {
       const caixa = $("#gAgendas"); if (!caixa) return; const ls = linksAgenda();
       caixa.innerHTML = ls.length ? `<ul class="ag-cals">${ls.map((l, n) => { const x = info && info.find((a) => a.n === n);
-        return `<li><span class="ag-bola" style="background:${corAgenda(n)}"></span><span class="nome"><b>${esc(x && x.nome || `Agenda ${n + 1}`)}</b><small>${!info ? "conferindo..." : !x ? "não consegui conferir agora" : x.ok ? "✓ funcionando" : "⚠️ " + esc(x.erro)}</small></span><button class="link" type="button" data-gtirar="${n}">tirar</button></li>`; }).join("")}</ul>`
+        return `<li><span class="ag-bola" style="background:${corAgenda(n)}"></span><span class="nome"><b>${esc(x && x.nome || `Agenda ${n + 1}`)}</b><small>${!info ? "conferindo..." : !x ? "não consegui conferir agora" : x.ok ? "✓ funcionando" : "⚠️ " + esc(x.erro)}${/\/public\//.test(l) ? '<br><span class="ag-pub">Este é o endereço <b>público</b>. Troque pelo <b>Endereço secreto no formato iCal</b> (tem "private" no link).</span>' : ""}</small></span><button class="link" type="button" data-gtirar="${n}">tirar</button></li>`; }).join("")}</ul>`
         : '<p class="vazio">Nenhuma agenda ligada ainda.</p>';
       caixa.querySelectorAll("[data-gtirar]").forEach((b) => b.addEventListener("click", () => {
         const n = +b.dataset.gtirar, x = info && info.find((a) => a.n === n);
@@ -2100,7 +2112,7 @@
       }));
     };
     desenharAgendas(null);
-    if (linksAgenda().length) API.agendaGoogle(new Date(hojeISO() + "T00:00:00").toISOString(), new Date(somaDias(hojeISO(), 1) + "T00:00:00").toISOString()).then((r) => desenharAgendas((r && r.agendas) || [])).catch(() => desenharAgendas([]));
+    if (linksAgenda().length) { const h = hojeISO(), g = S.ag && S.ag.gjan; (g && Date.now() - g.em < 30 * 60000 ? Promise.resolve() : buscarGoogle(somaDias(h, -2), somaDias(h, 12))).then(() => desenharAgendas((S.ag.gjan && S.ag.gjan.agendas) || [])).catch(() => desenharAgendas([])); }
     $("#formGoogle").addEventListener("submit", (e) => {
       e.preventDefault();
       const txt = $("#pIcs").value.trim(), novos = txt.match(/https:\/\/calendar\.google\.com\/calendar\/ical\/[^\s"'<>]+?\.ics/g) || [];

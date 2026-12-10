@@ -1005,3 +1005,4 @@ td.calor.ativo { outline: 2px solid var(--cafe); outline-offset: -2px; }
 .ag-add .inp { flex: 1 1 260px; }
 .ag-como { margin-top: 12px; }
 .ag-como summary { cursor: pointer; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.ag-cals .ag-pub { color: var(--ambar); }
