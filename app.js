@@ -1040,7 +1040,7 @@
     const m = new Map();
     S.pedidos.forEach((p) => {
       if (!valido(p) || p.dia < comeco || p.dia > fim) return;
-      const x = m.get(p.chave) || { chave: p.chave, produto_id: p.produto_id, nome: p.nome, original: p.produto, categoria: p.categoria, subcategoria: p.subcategoria, esgotado: esgotadoDesde(p.produto_id), g30: 0, c30: 0, i30: 0, dias: new Set(), cont: new Set(), a: 0, b: 0, diasA: new Set(), diasB: new Set(), spark: new Array(14).fill(0) };
+      const x = m.get(p.chave) || { chave: p.chave, produto_id: p.produto_id, nome: p.nome, original: p.produto, loja: p.loja || "", categoria: p.categoria, subcategoria: p.subcategoria, esgotado: esgotadoDesde(p.produto_id), g30: 0, c30: 0, i30: 0, dias: new Set(), cont: new Set(), a: 0, b: 0, diasA: new Set(), diasB: new Set(), spark: new Array(14).fill(0) };
       if (p.dia >= ini30) { x.g30 += p.g; x.c30 += p.c; x.i30 += p.i; x.dias.add(p.dia); if (p.conteudo_id) x.cont.add(p.conteudo_id); }
       if (p.dia >= iniA) { x.a += p.g; x.diasA.add(p.dia); } else if (p.dia >= iniB) { x.b += p.g; x.diasB.add(p.dia); }
       const k = 13 - Math.round((new Date(fim) - new Date(p.dia)) / 864e5); if (k >= 0) x.spark[k] += p.g;
@@ -1055,6 +1055,7 @@
       x.sinal = x.dias.size >= 10 && x.cont.size >= 2 ? "Recorrente" : x.dias.size >= 4 ? "Repetindo" : "Pontual";
       x.tend = x.b === 0 && x.a > 0 && x.diasA.size >= 3 ? "Novo" : x.b > 0 && x.a >= 1.5 * x.b && x.diasA.size >= 3 ? "Acelerando" : x.b > 0 && x.diasB.size >= 3 && x.a <= .5 * x.b ? "Esfriando" : "Estável";
       x.var = x.b ? (x.a / x.b - 1) * 100 : null;
+      x.valor = x.i30 ? x.c30 / x.i30 : 0;   // comissão média por venda (o "valor" de cada venda)
     });
     return { lista: l, fim, ini30, iniA, iniB, fimB };
   }
@@ -1081,27 +1082,37 @@
   }
   // Vídeos do mesmo produto por dia (Meu perfil): 0 = sem limite
   const maxProduto = () => { const n = parseInt(S.perfil && S.perfil.max_produto, 10); return n >= 1 && n <= 5 ? n : 0; };
-  const fraseDivisao = () => { const [a, b, c] = divisaoDia(); return `${a}% nos principais, ${b}% em produtos que já venderam e completam o GMV (os que estão acelerando primeiro) e ${c}% em testes.`; };
+  const fraseDivisao = () => { const [a, b, c] = divisaoDia(); return `${a}% nos principais, ${b}% em produtos que já venderam e completam o GMV (os que estão acelerando primeiro, depois os de maior valor por venda) e ${c}% em testes. No máximo ${LIMITE_LOJAS.map((L) => `${L.max} produtos da ${L.nome}`).join(" e ")} por dia.`; };
   // Plano do dia pela meta e pela divisão de Meu perfil (com vendas: apostas primeiro)
+  // Lojas com limite no plano do dia: no máximo 2 produtos diferentes da Spoiler por dia (para abrir espaço a outros produtos)
+  const LIMITE_LOJAS = [{ re: /spoiler/i, nome: "Spoiler", max: 2 }];
   function planoDoDia(an, f) {
     const N = Math.max(1, +S.perfil.meta_videos || 15), [dp, dc] = divisaoDia();
     const nP = Math.min(N, Math.round(N * dp / 100)), nC = Math.min(N - nP, Math.round(N * dc / 100)), nT = N - nP - nC;
     const m = maxProduto(), prin = [];
-    if (!m) { for (let k = 0; k < nP && f.principais.length; k++) prin.push({ produto: f.principais[k % f.principais.length].nome, bloco: "principal" }); }
+    // "pode" conta os produtos de cada loja limitada: o 3º produto da Spoiler fica de fora (o mesmo produto repetido continua valendo)
+    const usadosLoja = LIMITE_LOJAS.map(() => new Set());
+    const pode = (x, nome) => { for (const [k, L] of LIMITE_LOJAS.entries()) { if (!L.re.test(`${x.loja || ""} ${nome || x.nome || ""}`)) continue; const u = usadosLoja[k]; if (u.has(x.chave || nome)) return true; if (u.size >= L.max) return false; u.add(x.chave || nome); } return true; };
+    // produtos que estão vendendo (2+ dias com venda em 30), do maior valor por venda para o menor
+    const porValor = (l) => l.filter((x) => x.dias.size >= 2).sort((a, b) => b.valor - a.valor || b.c30 - a.c30);
+    const extras = porValor(an.lista.filter((x) => !x.esgotado && !f.ids.has(x.chave) && x.tend !== "Esfriando"));
+    // principais: os campeões que a regra deixa; a vaga de um que ficou de fora vai para o próximo de maior valor
+    const pool = []; for (const x of [...f.principais, ...extras]) { if (pool.length >= f.principais.length) break; if (pode(x)) pool.push(x); }
+    if (!m) { for (let k = 0; k < nP && pool.length; k++) prin.push({ produto: pool[k % pool.length].nome, bloco: "principal" }); }
     else {
-      // no máximo m vídeos do mesmo produto: completa com os próximos que mais dão comissão (sem os que estão esfriando)
-      const pool = [...f.principais], cnt = new Map();
-      const extras = an.lista.filter((x) => !x.esgotado && !f.ids.has(x.chave) && x.tend !== "Esfriando");
+      // no máximo m vídeos do mesmo produto: completa com os próximos de maior valor
+      const resto = extras.filter((x) => !pool.includes(x)), cnt = new Map();
       while (prin.length < nP) {
         let pos = false;
         for (const x of pool) { if (prin.length >= nP) break; if ((cnt.get(x.chave) || 0) < m) { prin.push({ produto: x.nome, bloco: "principal" }); cnt.set(x.chave, (cnt.get(x.chave) || 0) + 1); pos = true; } }
-        if (!pos) { const e = extras.shift(); if (!e) break; pool.push(e); }
+        if (!pos) { let e; while ((e = resto.shift()) && !pode(e)); if (!e) break; pool.push(e); }
       }
     }
-    const usados = new Set([...f.principais.map((x) => x.chave), ...an.lista.filter((x) => prin.some((y) => y.produto === x.nome)).map((x) => x.chave)]);
-    const filaC = [...f.apostas.filter((x) => !usados.has(x.chave)), ...an.lista.filter((x) => !x.esgotado && !usados.has(x.chave) && !f.apostas.includes(x) && x.tend !== "Esfriando")];
-    const com = filaC.slice(0, nC).map((x) => ({ produto: x.nome, bloco: "com_vendas", tag: x.tend === "Novo" || x.tend === "Acelerando" ? x.tend : "" }));
-    const testes = S.amostras.filter((a) => a.decisao === "testando").sort((a, b) => String(a.prazo_postar || "9").localeCompare(String(b.prazo_postar || "9"))).slice(0, nT).map((a) => ({ produto: a.produto, bloco: "teste", tag: a.prazo_postar ? `postar até ${dataBR(a.prazo_postar)}` : "amostra" }));
+    const usados = new Set([...f.principais.map((x) => x.chave), ...pool.map((x) => x.chave)]);
+    // com vendas: primeiro os que estão acelerando, depois os de maior valor por venda
+    const filaC = [...f.apostas.filter((x) => !usados.has(x.chave)), ...porValor(an.lista.filter((x) => !x.esgotado && !usados.has(x.chave) && !f.apostas.includes(x) && x.tend !== "Esfriando"))];
+    const com = []; for (const x of filaC) { if (com.length >= nC) break; if (pode(x)) com.push({ produto: x.nome, bloco: "com_vendas", tag: x.tend === "Novo" || x.tend === "Acelerando" ? x.tend : x.valor ? `${real(x.valor)}/venda` : "" }); }
+    const testes = []; for (const a of S.amostras.filter((a) => a.decisao === "testando").sort((a, b) => String(a.prazo_postar || "9").localeCompare(String(b.prazo_postar || "9")))) { if (testes.length >= nT) break; if (pode({}, a.produto)) testes.push({ produto: a.produto, bloco: "teste", tag: a.prazo_postar ? `postar até ${dataBR(a.prazo_postar)}` : "amostra" }); }
     return { N, nP, nC, nT, prin, com, testes };
   }
   // Horários livres de 30 em 30 min entre 8h e 23h, longe dos que já existem
