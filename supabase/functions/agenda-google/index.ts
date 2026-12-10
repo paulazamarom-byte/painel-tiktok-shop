@@ -33,16 +33,18 @@ Deno.serve(async (req) => {
     if (isNaN(+ini) || isNaN(+fim) || fim <= ini || +fim - +ini > 45 * 864e5) return resposta({ erro: "Intervalo de datas inválido." }, 400);
 
     const { data: perfil } = await sb.from("perfis").select("agenda_ics").eq("user_id", u.user.id).maybeSingle();
-    const links = String(perfil?.agenda_ics || "").split(/\s+/).filter(Boolean).slice(0, 5);
+    const links = String(perfil?.agenda_ics || "").split(/\s+/).filter(Boolean).filter((l, i, a) => a.indexOf(l) === i).slice(0, 10);
     if (!links.length) return resposta({ eventos: [], semLink: true });
 
-    const eventos: Record<string, unknown>[] = [], erros: string[] = [];
+    const eventos: Record<string, unknown>[] = [], erros: string[] = [], agendas: Record<string, unknown>[] = [];
     for (const [n, link] of links.entries()) {
-      if (!permitido(link)) { erros.push(`O link ${n + 1} não é um endereço do Google Agenda.`); continue; }
+      if (!permitido(link)) { erros.push(`O link ${n + 1} não é um endereço do Google Agenda.`); agendas.push({ n, ok: false, erro: "não é um link do Google Agenda" }); continue; }
+      try {
       const r = await fetch(link);
-      if (!r.ok) { erros.push(`O Google não abriu o link ${n + 1} (erro ${r.status}). Confira se copiou o "Endereço secreto no formato iCal".`); continue; }
+      if (!r.ok) { erros.push(`O Google não abriu o link ${n + 1} (erro ${r.status}). Confira se copiou o "Endereço secreto no formato iCal".`); agendas.push({ n, ok: false, erro: `o Google recusou (erro ${r.status})` }); continue; }
       const cal = new ICAL.Component(ICAL.parse(await r.text()));
-      const nomeAgenda = String(cal.getFirstPropertyValue("x-wr-calname") || "");
+      const nomeAgenda = String(cal.getFirstPropertyValue("x-wr-calname") || "").slice(0, 80);
+      agendas.push({ n, ok: true, nome: nomeAgenda });
       cal.getAllSubcomponents("vtimezone").forEach((tz) => { try { ICAL.TimezoneService.register(tz); } catch { /* fuso já registrado */ } });
       const todos = cal.getAllSubcomponents("vevent");
       const excecoes = todos.filter((v) => v.hasProperty("recurrence-id"));
@@ -71,9 +73,10 @@ Deno.serve(async (req) => {
           add(d.item, d.startDate, d.endDate);
         }
       }
+      } catch { agendas.push({ n, ok: false, erro: "não consegui ler esta agenda" }); }   // uma agenda com problema não derruba as outras
     }
     eventos.sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
-    return resposta({ eventos: eventos.slice(0, 1000), erros });
+    return resposta({ eventos: eventos.slice(0, 1500), erros, agendas });
   } catch (e) {
     return resposta({ erro: "Não consegui ler o Google Agenda agora: " + String((e as Error)?.message || e).slice(0, 200) }, 500);
   }

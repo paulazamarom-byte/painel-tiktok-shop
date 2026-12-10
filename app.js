@@ -494,7 +494,9 @@
       async agendaGoogle(ini) {
         if (!S.perfil.agenda_ics) return { eventos: [], semLink: true };
         const d = new Date(ini), dia = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, h = (x) => new Date(`${dia}T${x}:00`).toISOString();
-        return { eventos: [{ titulo: "Reunião com a agência", inicio: h("10:00"), fim: h("11:00"), dia_todo: false, local: "Google Meet" }, { titulo: "Academia", inicio: h("18:30"), fim: h("19:30"), dia_todo: false, local: "" }, { titulo: "Aniversário da Ana", inicio: dia, fim: dia, dia_todo: true, local: "" }] };
+        const ls = String(S.perfil.agenda_ics).split(/\s+/).filter(Boolean), nomes = ["Trabalho", "Pessoal", "Família", "Academia"];
+        const ev = [{ titulo: "Reunião com a agência", inicio: h("10:00"), fim: h("11:00"), dia_todo: false, local: "Google Meet", n: 0 }, { titulo: "Academia", inicio: h("18:30"), fim: h("19:30"), dia_todo: false, local: "", n: 1 }, { titulo: "Aniversário da Ana", inicio: dia, fim: dia, dia_todo: true, local: "", n: 2 }].filter((e) => e.n < ls.length);
+        return { eventos: ev.map((e) => ({ ...e, agenda: nomes[e.n] })), agendas: ls.map((_, n) => ({ n, ok: true, nome: nomes[n] || `Agenda ${n + 1}` })) };
       },
       async referencias() { return clone(B.refs); },
       async notificacoes() { return clone(B.notifs || []); },
@@ -1376,6 +1378,9 @@
 
   /* ---------- HOJE: mesmos dados, composição própria em cada modelo ---------- */
   /* ---------- AGENDA DO DIA (topo da aba Hoje): Google Agenda, lives agendadas, o que gravar e tarefas ---------- */
+  const AG_CORES = ["#4f7fd9", "#3f9b74", "#d9822b", "#8e5bd9", "#d94f7f", "#2ba3b5", "#b59a2b", "#6b7280", "#c0392b", "#16a085"];
+  const corAgenda = (n) => AG_CORES[(+n || 0) % AG_CORES.length];
+  const linksAgenda = () => String(S.perfil.agenda_ics || "").split(/\s+/).filter(Boolean);
   const REPETE = { nao: "Só neste dia", diario: "Todo dia", uteis: "Dias úteis (seg a sex)", semanal: "Toda semana" };
   const diaSemanaDe = (iso) => new Date(iso + "T12:00:00").getDay();
   // A tarefa aparece neste dia? (as de repetir começam no dia em que foram criadas)
@@ -1409,10 +1414,10 @@
     // Linha do tempo: compromissos do Google, lives agendadas e tarefas com horário
     const itens = [];
     (google && google.eventos || []).forEach((e) => {
-      if (e.dia_todo) { if (e.inicio <= d && (e.fim > d || e.fim === e.inicio)) itens.push({ tipo: "google", diaTodo: true, titulo: e.titulo, sub: e.local }); return; }
+      if (e.dia_todo) { if (e.inicio <= d && (e.fim > d || e.fim === e.inicio)) itens.push({ tipo: "google", diaTodo: true, titulo: e.titulo, sub: e.local, cor: corAgenda(e.n), agenda: e.agenda }); return; }
       const ini = new Date(e.inicio), fim = new Date(e.fim), di = new Date(d + "T00:00:00"), df = new Date(somaDias(d, 1) + "T00:00:00");
       if (fim <= di || ini >= df) return;
-      itens.push({ tipo: "google", hora: ini < di ? "00:00" : hm(e.inicio), ate: fim >= df ? "24:00" : hm(e.fim), titulo: e.titulo, sub: e.local });
+      itens.push({ tipo: "google", hora: ini < di ? "00:00" : hm(e.inicio), ate: fim >= df ? "24:00" : hm(e.fim), titulo: e.titulo, sub: e.local, cor: corAgenda(e.n), agenda: e.agenda });
     });
     (A.lives || []).filter((l) => l.data === d && l.status !== "cancelada").forEach((l) => {
       let ate = ""; if (l.hora && l.duracao_min) { const [h, m] = l.hora.split(":").map(Number), t = h * 60 + m + l.duracao_min; ate = `${pad(Math.floor(t / 60) % 24)}:${pad(t % 60)}`; }
@@ -1427,11 +1432,11 @@
       const passou = d < hoje || (d === hoje && !x.diaTodo && (x.ate || x.hora) && (x.ate || x.hora) <= agoraHM);
       const ja = d === hoje && !x.diaTodo && x.hora && x.hora <= agoraHM && x.ate && x.ate > agoraHM;
       const feito = x.t && feitaEm(x.t, d);
-      return `<li class="ag-item ag-${x.tipo}${passou && !ja ? " passou" : ""}${ja ? " agora" : ""}${feito ? " feito" : ""}">
+      return `<li class="ag-item ag-${x.tipo}${passou && !ja ? " passou" : ""}${ja ? " agora" : ""}${feito ? " feito" : ""}"${x.cor ? ` style="--ag-cor:${x.cor}"` : ""}>
         <span class="ag-hora">${x.diaTodo ? "dia todo" : x.hora || "—"}${x.ate ? `<small>${x.ate}</small>` : ""}</span>
         <span class="ag-barra"></span>
         <span class="ag-txt">${x.t ? caixaTarefa(x.t, d) : ""}<span><b>${esc(x.titulo)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</span></span>
-        <span class="ag-tag">${{ google: "Agenda", live: "Live", tarefa: "Tarefa" }[x.tipo]}${ja ? " · agora" : ""}</span></li>`;
+        <span class="ag-tag" title="${esc(x.agenda || "")}">${x.tipo === "google" ? esc((x.agenda || "Agenda").slice(0, 18)) : { live: "Live", tarefa: "Tarefa" }[x.tipo]}${ja ? " · agora" : ""}</span></li>`;
     };
     // Para gravar: vídeos do dia ainda sem gravar, roteiros prontos e produtos marcados "Vou gravar"
     const aGravar = (videos || []).filter((v) => v.status === "rascunho"), porProd = {};
@@ -2059,16 +2064,18 @@
       </div>
       <div class="card" id="cardContas"></div>
       <div class="card" id="cardAparencia"></div>
-      <div class="card" id="cardGoogle"><div class="card-topo"><h2>Google Agenda</h2><span class="sub">seus compromissos na Agenda do dia, na aba Hoje</span>${p.agenda_ics ? '<span class="selo sobe">ligado</span>' : ""}</div>
+      <div class="card" id="cardGoogle"><div class="card-topo"><h2>Google Agenda</h2><span class="sub">seus compromissos na Agenda do dia, na aba Hoje</span></div>
+        <div id="gAgendas"></div>
+        <form class="form" id="formGoogle" style="margin-top:12px"><div><label class="lbl" for="pIcs">${linksAgenda().length ? "Adicionar outra agenda" : "Adicionar sua agenda"}</label>
+          <div class="ag-add"><input class="inp" id="pIcs" type="password" autocomplete="off" spellcheck="false" placeholder="Cole aqui o Endereço secreto no formato iCal"><button class="btn" type="submit">Adicionar agenda</button></div></div></form>
+        <details class="ag-como"${linksAgenda().length ? "" : " open"}><summary>Onde pego o link de cada agenda?</summary>
         <ol class="lv-passos">
-          <li>No computador, abra o <a href="https://calendar.google.com/calendar/r/settings" target="_blank" rel="noopener">Google Agenda</a>.</li>
-          <li>Na esquerda, em <b>Configurações das minhas agendas</b>, clique na sua agenda.</li>
+          <li>No computador, abra as <a href="https://calendar.google.com/calendar/r/settings" target="_blank" rel="noopener">configurações do Google Agenda</a>.</li>
+          <li>Na esquerda, em <b>Configurações das minhas agendas</b>, clique na agenda que quer trazer.</li>
           <li>Desça até <b>Integrar agenda</b> e copie o <b>Endereço secreto no formato iCal</b> (termina em <code>.ics</code>).</li>
-          <li>Cole abaixo e clique em Salvar. Para juntar mais de uma agenda, cole os links separados por espaço.</li>
+          <li>Cole no campo acima e clique em <b>Adicionar agenda</b>. <b>Repita para cada agenda</b>: cada uma entra na lista com o nome e uma cor.</li>
         </ol>
-        <form class="form" id="formGoogle"><div><label class="lbl" for="pIcs">Endereço secreto no formato iCal</label><input class="inp" id="pIcs" type="password" autocomplete="off" spellcheck="false" placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" value="${esc(p.agenda_ics || "")}"></div>
-          <p class="frase" style="margin:0">Esse endereço é secreto: quem tem ele vê sua agenda. Fica guardado só no seu banco. O painel só lê, nunca muda nada no Google. Um compromisso novo pode levar algumas horas para aparecer, porque é o Google que atualiza esse endereço.</p>
-          <div><button class="btn" type="submit">Salvar</button>${p.agenda_ics ? ' <button class="btn sec" type="button" id="pIcsTirar">Desligar</button>' : ""}</div></form></div>
+        <p class="frase" style="margin:0">Agenda que outra pessoa compartilhou com você pode não ter o endereço secreto: aí só quem é dona dela consegue pegar o link. Esse endereço é secreto (quem tem ele vê a agenda) e fica guardado só no seu banco. O painel só lê, nunca muda nada no Google. Um compromisso novo pode levar algumas horas para aparecer, porque é o Google que atualiza esse endereço.</p></details></div>
       <div class="card" id="cardApp"><div class="card-topo"><h2>App no celular</h2><span class="sub">ícone na tela inicial e lembrete de manhã pra subir o extrato</span></div>${comoInstalar()}${cardLembrete()}</div>`;
     desenharContas();
     S.ap = { estilo: normEstilo(p.estilo || document.documentElement.dataset.estilo), cor: normPaleta(p.cor || document.documentElement.dataset.paleta), custom: normCustom(p.cor_custom) };
@@ -2076,15 +2083,34 @@
     const u = $("#pUsarSug"); if (u) u.addEventListener("click", () => { $("#pMetaG").value = sug.valor; toast("Sugestão colocada. Clique em Salvar."); });
     const exDiv = () => { const n = Math.min(60, Math.max(1, parseInt($("#pMetaV").value, 10) || 15)), [a, b] = $("#pDiv").value.split("-").map(Number), x = Math.min(n, Math.round(n * a / 100)), y = Math.min(n - x, Math.round(n * b / 100)); $("#pDivEx").textContent = `Com ${n} vídeos por dia: ${x} principais, ${y} com vendas e ${n - x - y} testes.`; };
     exDiv(); $("#pDiv").addEventListener("change", exDiv); $("#pMetaV").addEventListener("input", exDiv);
-    const salvarIcs = async (valor) => {
-      const links = valor.split(/\s+/).filter(Boolean);
-      if (links.some((l) => !/^https:\/\/calendar\.google\.com\/calendar\/ical\//.test(l))) return toast('Esse não parece o "Endereço secreto no formato iCal". Ele começa com https://calendar.google.com/calendar/ical/', true);
-      const v = links.slice(0, 5).join(" ") || null;
-      try { await API.salvarPerfil({ agenda_ics: v }); S.perfil.agenda_ics = v; if (S.ag) S.ag.google = {}; toast(v ? "Google Agenda ligado. Veja na aba Hoje." : "Google Agenda desligado."); telaPerfil(el); }
-      catch (er) { toast((/agenda_ics/.test(String(er && er.message)) ? "Falta criar o campo do Google Agenda no banco. " : "") + traduz(er), true); }
+    // Google Agenda: uma agenda por vez; cada link vira uma linha com o nome (vindo do Google), a cor e o botão de tirar
+    const salvarLinks = async (links, msg) => {
+      const v = links.slice(0, 10).join(" ") || null;
+      try { await API.salvarPerfil({ agenda_ics: v }); S.perfil.agenda_ics = v; if (S.ag) S.ag.google = {}; toast(msg); telaPerfil(el); return true; }
+      catch (er) { toast((/agenda_ics/.test(String(er && er.message)) ? "Falta criar o campo do Google Agenda no banco. " : "Não consegui salvar: ") + traduz(er), true); return false; }
     };
-    $("#formGoogle").addEventListener("submit", (e) => { e.preventDefault(); salvarIcs($("#pIcs").value.trim()); });
-    const tirar = $("#pIcsTirar"); if (tirar) tirar.addEventListener("click", () => { if (confirm("Desligar o Google Agenda do painel?")) salvarIcs(""); });
+    const desenharAgendas = (info) => {
+      const caixa = $("#gAgendas"); if (!caixa) return; const ls = linksAgenda();
+      caixa.innerHTML = ls.length ? `<ul class="ag-cals">${ls.map((l, n) => { const x = info && info.find((a) => a.n === n);
+        return `<li><span class="ag-bola" style="background:${corAgenda(n)}"></span><span class="nome"><b>${esc(x && x.nome || `Agenda ${n + 1}`)}</b><small>${!info ? "conferindo..." : !x ? "não consegui conferir agora" : x.ok ? "✓ funcionando" : "⚠️ " + esc(x.erro)}</small></span><button class="link" type="button" data-gtirar="${n}">tirar</button></li>`; }).join("")}</ul>`
+        : '<p class="vazio">Nenhuma agenda ligada ainda.</p>';
+      caixa.querySelectorAll("[data-gtirar]").forEach((b) => b.addEventListener("click", () => {
+        const n = +b.dataset.gtirar, x = info && info.find((a) => a.n === n);
+        if (confirm(`Tirar a agenda "${x && x.nome || `Agenda ${n + 1}`}" do painel?`)) salvarLinks(linksAgenda().filter((_, k) => k !== n), "Agenda tirada.");
+      }));
+    };
+    desenharAgendas(null);
+    if (linksAgenda().length) API.agendaGoogle(new Date(hojeISO() + "T00:00:00").toISOString(), new Date(somaDias(hojeISO(), 1) + "T00:00:00").toISOString()).then((r) => desenharAgendas((r && r.agendas) || [])).catch(() => desenharAgendas([]));
+    $("#formGoogle").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const txt = $("#pIcs").value.trim(), novos = txt.match(/https:\/\/calendar\.google\.com\/calendar\/ical\/[^\s"'<>]+?\.ics/g) || [];
+      if (!novos.length) return toast('Esse não parece o "Endereço secreto no formato iCal". Ele começa com https://calendar.google.com/calendar/ical/ e termina em .ics', true);
+      const atuais = linksAgenda(), junta = [...atuais, ...novos.filter((l) => !atuais.includes(l))];
+      if (junta.length === atuais.length) return toast("Essa agenda já está na lista.", true);
+      if (junta.length > 10) return toast("Dá para ligar até 10 agendas.", true);
+      const qtd = junta.length - atuais.length;
+      salvarLinks(junta, qtd > 1 ? `${qtd} agendas adicionadas.` : "Agenda adicionada. Veja na aba Hoje.");
+    });
     $("#formPerfil").addEventListener("submit", async (e) => {
       e.preventDefault();
       let tk = $("#pTiktok").value.trim(); if (tk && tk[0] !== "@") tk = "@" + tk;
