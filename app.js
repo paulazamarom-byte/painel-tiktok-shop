@@ -1455,19 +1455,19 @@
     const pendVid = d === hoje ? (A.vidsPend || []).filter((v) => v.status === "rascunho") : [];
     const listaVid = [...pendVid.map((v) => [v, true]), ...doDia.map((v) => [v, false])];
     const aGravar = listaVid.filter(([v]) => v.status === "rascunho").length;
-    const itemVid = ([v, antigo]) => { const ok = v.status !== "rascunho";
-      return `<li class="pl-item${ok ? " feito" : antigo ? " atrasada" : ""}"><button class="ag-check" type="button" data-ag="gravei" data-id="${v.id}" aria-pressed="${ok}" aria-label="Marcar como gravado"></button>
-        <span class="pl-txt"><b title="${esc(v.produto)}">${esc(v.produto)}</b><small>${ok ? "gravado ✓" : antigo ? `ficou de ${dataBR(v.data)}` : v.hora ? `vai ao ar às ${v.hora.slice(0, 5)}` : "a gravar"}</small></span></li>`; };
     const itemTarefa = (t, dia, atr) => { const ok = feitaEm(t, dia), passou = !ok && (atr || dia < hoje || (dia === hoje && t.hora && t.hora.slice(0, 5) <= agoraHM));
       return `<li class="pl-item${ok ? " feito" : passou ? " atrasada" : ""}">${caixaTarefa(t, dia)}<span class="pl-hora">${t.hora ? t.hora.slice(0, 5) : ""}</span>
         <span class="pl-txt"><b>${esc(t.titulo)}</b><small>${ok ? "feito ✓" : atr ? `pendente desde ${dataBR(t.data)}` : passou ? "passou do horário · ainda dá tempo" : t.repete && t.repete !== "nao" ? REPETE[t.repete].replace(/ \(.*\)/, "").toLowerCase() : "hoje"}</small></span>
         <button class="x" type="button" data-ag="apagar" data-id="${t.id}" aria-label="Apagar tarefa">×</button></li>`; };
     const roteiros = (S.refs || []).filter((r) => r.copy && !r.gravado_em), pastasG = (S.pastas || []).filter((p) => p.situacao === "gravar");
-    const totalPl = listaVid.length + tarefas.length + atrasadas.length, feitosPl = listaVid.filter(([v]) => v.status !== "rascunho").length + tarefas.filter((t) => feitaEm(t, d)).length;
+    const totalPl = (listaVid.length ? 1 : 0) + tarefas.length + atrasadas.length, feitosPl = (listaVid.length && !aGravar ? 1 : 0) + tarefas.filter((t) => feitaEm(t, d)).length;
     const pctPl = totalPl ? Math.round(feitosPl / totalPl * 100) : 0;
     const PLANNER = `<div class="pl-progresso"><div><b>${feitosPl} de ${totalPl}</b> feitos ${totalPl && feitosPl === totalPl ? "· dia completo! 🎉" : ""}</div><div class="canal-barra"><span class="c-video" style="width:${pctPl}%"></span></div></div>
-      <div class="pl-sec"><p class="lbl">🎬 Gravar vídeos <span>${aGravar ? `faltam ${aGravar}` : listaVid.length ? "tudo gravado" : ""}</span></p>
-        ${listaVid.length ? `<ul class="pl-lista pl-vid">${listaVid.map(itemVid).join("")}</ul>` : `<p class="vazio">Nenhum vídeo lançado ${d === hoje ? "hoje" : "neste dia"}. Use "Lançar no dia" no plano.</p>`}
+      <div class="pl-sec"><p class="lbl">🎬 Gravar vídeos</p>
+        ${listaVid.length ? `<ul class="pl-lista"><li class="pl-item${!aGravar ? " feito" : pendVid.length ? " atrasada" : ""}"><span class="ag-check" aria-hidden="true" data-on="${!aGravar}"></span>
+          <span class="pl-txt"><b>${aGravar ? `${aGravar} ${aGravar === 1 ? "vídeo" : "vídeos"} para gravar` : "Todos os vídeos gravados"}</b><small>${listaVid.length - aGravar} de ${listaVid.length} gravados${pendVid.length ? ` · ${pendVid.length} ${pendVid.length === 1 ? "ficou" : "ficaram"} de dias anteriores` : ""}</small></span>
+          <button class="btn sec pequeno" type="button" data-tela="videos">Abrir Vídeos</button></li></ul>`
+        : `<p class="vazio">Nenhum vídeo lançado ${d === hoje ? "hoje" : "neste dia"}. Use "Lançar no dia" no plano.</p>`}
         <div class="ag-atalhos">${roteiros.length ? `<button class="link" type="button" data-tela="criar">${plural(roteiros.length, "roteiro pronto", "roteiros prontos")} para gravar</button>` : ""}${pastasG.length ? `<button class="link" type="button" data-tela="referencias" title="${esc(pastasG.map((p) => p.nome).join(", "))}">${plural(pastasG.length, "produto", "produtos")} em "Vou gravar"</button>` : ""}</div></div>
       <div class="pl-sec"><p class="lbl">✅ Tarefas</p>
         ${A.semTarefas ? '<div class="aviso"><span><b>Falta criar a tabela das tarefas no banco.</b></span></div>'
