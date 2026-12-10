@@ -1408,12 +1408,13 @@
     const hoje = hojeISO(), A = S.ag || (S.ag = { google: {} });
     const tarefas = A.tarefas ? null : API.tarefas().then((x) => { A.tarefas = x; A.semTarefas = false; }).catch(() => { A.tarefas = []; A.semTarefas = true; });
     const lives = A.lives ? null : API.agendaLives().then((x) => { A.lives = x; }).catch(() => { A.lives = []; });
-    const vids = d === hoje ? Promise.resolve(S.videosHoje || []) : API.videos(d, d).catch(() => []);
+    const vids = d === hoje ? Promise.resolve(S.videosHoje || []) : API.videos(d, d).then((x) => (A.vidsDia = x)).catch(() => []);
     // Google: busca 2 semanas de uma vez e guarda por 30 min (poucos pedidos ao Google; trocar de dia não busca de novo)
     const g = A.gjan, cobre = g && g.ini <= d && d <= g.fim && Date.now() - g.em < 30 * 60000;
     const google = S.perfil.agenda_ics && !cobre ? buscarGoogle(somaDias(d, -2), somaDias(d, 12)) : null;
     const sec = S.secOk ? null : carregarSecundarios().catch(() => {});
-    const [videos] = await Promise.all([vids, tarefas, lives, google, sec]);
+    const pend = d === hoje && !A.vidsPend ? API.videos(somaDias(hoje, -7), somaDias(hoje, -1)).then((x) => { A.vidsPend = x; }).catch(() => { A.vidsPend = []; }) : null;
+    const [videos] = await Promise.all([vids, tarefas, lives, google, sec, pend]);
     return { videos, google: S.perfil.agenda_ics ? A.gjan || { eventos: [] } : null };
   }
   async function desenharAgendaDia() {
@@ -1435,41 +1436,53 @@
       let ate = ""; if (l.hora && l.duracao_min) { const [h, m] = l.hora.split(":").map(Number), t = h * 60 + m + l.duracao_min; ate = `${pad(Math.floor(t / 60) % 24)}:${pad(t % 60)}`; }
       itens.push({ tipo: "live", hora: l.hora ? l.hora.slice(0, 5) : "", ate, titulo: "Live", sub: l.produtos || l.obs || "" });
     });
-    const tarefas = (A.tarefas || []).filter((t) => tarefaNoDia(t, d));
+    // Planner: tarefas e vídeos a gravar ficam na lista até serem marcados, mesmo depois do horário
+    const tarefas = (A.tarefas || []).filter((t) => tarefaNoDia(t, d)).sort((a, b) => (a.hora || "99").localeCompare(b.hora || "99"));
     const atrasadas = d === hoje ? (A.tarefas || []).filter((t) => (t.repete || "nao") === "nao" && t.data && t.data < hoje && !feitaEm(t, t.data)) : [];
-    tarefas.filter((t) => t.hora).forEach((t) => itens.push({ tipo: "tarefa", hora: t.hora.slice(0, 5), titulo: t.titulo, t }));
     itens.sort((a, b) => (a.diaTodo ? "" : a.hora || "99").localeCompare(b.diaTodo ? "" : b.hora || "99"));
     const caixaTarefa = (t, dia) => `<button class="ag-check" type="button" data-ag="feito" data-id="${t.id}" data-dia="${dia}" aria-pressed="${feitaEm(t, dia)}" aria-label="Marcar como feita"></button>`;
     const linhaTempo = (x) => {
       const passou = d < hoje || (d === hoje && !x.diaTodo && (x.ate || x.hora) && (x.ate || x.hora) <= agoraHM);
       const ja = d === hoje && !x.diaTodo && x.hora && x.hora <= agoraHM && x.ate && x.ate > agoraHM;
-      const feito = x.t && feitaEm(x.t, d);
-      return `<li class="ag-item ag-${x.tipo}${passou && !ja ? " passou" : ""}${ja ? " agora" : ""}${feito ? " feito" : ""}"${x.cor ? ` style="--ag-cor:${x.cor}"` : ""}>
+      return `<li class="ag-item ag-${x.tipo}${passou && !ja ? " passou" : ""}${ja ? " agora" : ""}"${x.cor ? ` style="--ag-cor:${x.cor}"` : ""}>
         <span class="ag-hora">${x.diaTodo ? "dia todo" : x.hora || "—"}${x.ate ? `<small>${x.ate}</small>` : ""}</span>
         <span class="ag-barra"></span>
-        <span class="ag-txt">${x.t ? caixaTarefa(x.t, d) : ""}<span><b>${esc(x.titulo)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</span></span>
-        <span class="ag-tag" title="${esc(x.agenda || "")}">${x.tipo === "google" ? esc((x.agenda || "Agenda").slice(0, 18)) : { live: "Live", tarefa: "Tarefa" }[x.tipo]}${ja ? " · agora" : ""}</span></li>`;
+        <span class="ag-txt"><span><b>${esc(x.titulo)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</span></span>
+        <span class="ag-tag" title="${esc(x.agenda || "")}">${x.tipo === "google" ? esc((x.agenda || "Agenda").slice(0, 18)) : "Live"}${ja ? " · agora" : ""}</span></li>`;
     };
-    // Para gravar: vídeos do dia ainda sem gravar, roteiros prontos e produtos marcados "Vou gravar"
-    const aGravar = (videos || []).filter((v) => v.status === "rascunho"), porProd = {};
-    aGravar.forEach((v) => { porProd[v.produto] = (porProd[v.produto] || 0) + 1; });
+    // Vídeos: os do dia (menos os já postados) e, hoje, os que ficaram sem gravar nos últimos 7 dias
+    const doDia = (videos || []).filter((v) => v.status === "rascunho" || v.status === "editado");
+    const pendVid = d === hoje ? (A.vidsPend || []).filter((v) => v.status === "rascunho") : [];
+    const listaVid = [...pendVid.map((v) => [v, true]), ...doDia.map((v) => [v, false])];
+    const aGravar = listaVid.filter(([v]) => v.status === "rascunho").length;
+    const itemVid = ([v, antigo]) => { const ok = v.status !== "rascunho";
+      return `<li class="pl-item${ok ? " feito" : antigo ? " atrasada" : ""}"><button class="ag-check" type="button" data-ag="gravei" data-id="${v.id}" aria-pressed="${ok}" aria-label="Marcar como gravado"></button>
+        <span class="pl-txt"><b title="${esc(v.produto)}">${esc(v.produto)}</b><small>${ok ? "gravado ✓" : antigo ? `ficou de ${dataBR(v.data)}` : v.hora ? `vai ao ar às ${v.hora.slice(0, 5)}` : "a gravar"}</small></span></li>`; };
+    const itemTarefa = (t, dia, atr) => { const ok = feitaEm(t, dia), passou = !ok && (atr || dia < hoje || (dia === hoje && t.hora && t.hora.slice(0, 5) <= agoraHM));
+      return `<li class="pl-item${ok ? " feito" : passou ? " atrasada" : ""}">${caixaTarefa(t, dia)}<span class="pl-hora">${t.hora ? t.hora.slice(0, 5) : ""}</span>
+        <span class="pl-txt"><b>${esc(t.titulo)}</b><small>${ok ? "feito ✓" : atr ? `pendente desde ${dataBR(t.data)}` : passou ? "passou do horário · ainda dá tempo" : t.repete && t.repete !== "nao" ? REPETE[t.repete].replace(/ \(.*\)/, "").toLowerCase() : "hoje"}</small></span>
+        <button class="x" type="button" data-ag="apagar" data-id="${t.id}" aria-label="Apagar tarefa">×</button></li>`; };
     const roteiros = (S.refs || []).filter((r) => r.copy && !r.gravado_em), pastasG = (S.pastas || []).filter((p) => p.situacao === "gravar");
-    const GRAVAR = `${Object.keys(porProd).length ? `<ul class="ag-lista">${Object.entries(porProd).map(([p, n]) => `<li><span class="ag-n">${n}×</span><span class="nome" title="${esc(p)}">${esc(p)}</span></li>`).join("")}</ul>` : `<p class="vazio">${(videos || []).length ? "Todos os vídeos do dia já foram gravados. 👏" : `Nenhum vídeo lançado ${d === hoje ? "hoje" : "neste dia"}.`}</p>`}
-      <div class="ag-atalhos">${(videos || []).length ? `<button class="link" type="button" data-tela="videos">${aGravar.length} de ${videos.length} vídeos a gravar</button>` : ""}${roteiros.length ? `<button class="link" type="button" data-tela="criar">${plural(roteiros.length, "roteiro pronto", "roteiros prontos")} para gravar</button>` : ""}${pastasG.length ? `<button class="link" type="button" data-tela="referencias" title="${esc(pastasG.map((p) => p.nome).join(", "))}">${plural(pastasG.length, "produto", "produtos")} em "Vou gravar"</button>` : ""}</div>`;
-    const semHora = tarefas.filter((t) => !t.hora);
-    const TAREFAS = A.semTarefas ? '<div class="aviso"><span><b>Falta criar a tabela das tarefas no banco.</b> Rode no Supabase o comando da Agenda do dia e recarregue a página.</span></div>'
-      : `<ul class="ag-tarefas">${[...atrasadas.map((t) => [t, t.data, true]), ...semHora.map((t) => [t, d, false])].map(([t, dia, atr]) => `<li class="${feitaEm(t, dia) ? "feito" : ""}">${caixaTarefa(t, dia)}<span class="nome">${esc(t.titulo)}${atr ? ` <span class="selo alerta">desde ${dataBR(t.data)}</span>` : t.repete && t.repete !== "nao" ? ` <small>${REPETE[t.repete].replace(/ \(.*\)/, "").toLowerCase()}</small>` : ""}</span><button class="x" type="button" data-ag="apagar" data-id="${t.id}" aria-label="Apagar tarefa">×</button></li>`).join("") || '<li class="vazio">Nenhuma tarefa sem horário.</li>'}</ul>
-        <form class="ag-form" id="agForm"><input class="inp" id="agTit" maxlength="200" placeholder="Nova tarefa..." required><input class="inp" id="agHora" type="time" title="Horário (opcional)"><select class="inp" id="agRep" title="Repetir">${Object.entries(REPETE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select><button class="btn pequeno" type="submit">Adicionar</button></form>`;
-    const feitas = tarefas.filter((t) => feitaEm(t, d)).length;
+    const totalPl = listaVid.length + tarefas.length + atrasadas.length, feitosPl = listaVid.filter(([v]) => v.status !== "rascunho").length + tarefas.filter((t) => feitaEm(t, d)).length;
+    const pctPl = totalPl ? Math.round(feitosPl / totalPl * 100) : 0;
+    const PLANNER = `<div class="pl-progresso"><div><b>${feitosPl} de ${totalPl}</b> feitos ${totalPl && feitosPl === totalPl ? "· dia completo! 🎉" : ""}</div><div class="canal-barra"><span class="c-video" style="width:${pctPl}%"></span></div></div>
+      <div class="pl-sec"><p class="lbl">🎬 Gravar vídeos <span>${aGravar ? `faltam ${aGravar}` : listaVid.length ? "tudo gravado" : ""}</span></p>
+        ${listaVid.length ? `<ul class="pl-lista pl-vid">${listaVid.map(itemVid).join("")}</ul>` : `<p class="vazio">Nenhum vídeo lançado ${d === hoje ? "hoje" : "neste dia"}. Use "Lançar no dia" no plano.</p>`}
+        <div class="ag-atalhos">${roteiros.length ? `<button class="link" type="button" data-tela="criar">${plural(roteiros.length, "roteiro pronto", "roteiros prontos")} para gravar</button>` : ""}${pastasG.length ? `<button class="link" type="button" data-tela="referencias" title="${esc(pastasG.map((p) => p.nome).join(", "))}">${plural(pastasG.length, "produto", "produtos")} em "Vou gravar"</button>` : ""}</div></div>
+      <div class="pl-sec"><p class="lbl">✅ Tarefas</p>
+        ${A.semTarefas ? '<div class="aviso"><span><b>Falta criar a tabela das tarefas no banco.</b></span></div>'
+        : `<ul class="pl-lista">${[...atrasadas.map((t) => itemTarefa(t, t.data, true)), ...tarefas.map((t) => itemTarefa(t, d, false))].join("") || '<li class="vazio">Nenhuma tarefa neste dia.</li>'}</ul>
+        <form class="ag-form" id="agForm"><input class="inp" id="agTit" maxlength="200" placeholder="Nova tarefa..." required><input class="inp" id="agHora" type="time" title="Horário (opcional)"><select class="inp" id="agRep" title="Repetir">${Object.entries(REPETE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select><button class="btn pequeno" type="submit">Adicionar</button></form>`}</div>`;
     const rotDia = d === hoje ? "Hoje" : d === somaDias(hoje, 1) ? "Amanhã" : d === somaDias(hoje, -1) ? "Ontem" : "";
     const avisoG = !S.perfil.agenda_ics ? `<p class="frase ag-ligar">📅 Ligue seu Google Agenda para ver seus compromissos aqui. <button class="link" type="button" data-tela="perfil">Ligar em Meu perfil</button></p>`
       : google && google.erro ? `<p class="frase ag-ligar">⚠️ ${esc(google.erro)}</p>` : google && google.erros && google.erros.length ? `<p class="frase ag-ligar">⚠️ ${esc(google.erros.join(" "))}</p>` : "";
+    const nLive = itens.filter((x) => x.tipo === "live").length;
     caixa.innerHTML = `<div class="card-topo"><h2>Agenda do dia</h2><span class="sub">${rotDia ? rotDia + " · " : ""}${SEMANA[diaSemanaDe(d)]}, ${dataBR(d)}</span><span class="espaco"></span>
         <div class="ag-nav"><button class="btn sec pequeno" type="button" data-ag="dia" data-v="-1" aria-label="Dia anterior">‹</button>${d !== hoje ? '<button class="btn sec pequeno" type="button" data-ag="dia" data-v="0">Hoje</button>' : ""}<button class="btn sec pequeno" type="button" data-ag="dia" data-v="1" aria-label="Próximo dia">›</button>${S.perfil.agenda_ics ? '<button class="btn sec pequeno" type="button" data-ag="atualizar" title="Buscar de novo no Google Agenda">↻</button>' : ""}</div></div>
-      <div class="ag-resumo"><span><b>${itens.filter((x) => x.tipo === "google").length}</b> compromissos</span><span><b>${itens.filter((x) => x.tipo === "live").length}</b> ${itens.filter((x) => x.tipo === "live").length === 1 ? "live" : "lives"}</span><span><b>${aGravar.length}</b> vídeos a gravar</span><span><b>${feitas}/${tarefas.length}</b> tarefas feitas</span></div>
+      <div class="ag-resumo"><span><b>${itens.filter((x) => x.tipo === "google").length}</b> compromissos</span><span><b>${nLive}</b> ${nLive === 1 ? "live" : "lives"}</span><span><b>${aGravar}</b> vídeos a gravar</span><span><b>${tarefas.filter((t) => feitaEm(t, d)).length}/${tarefas.length}</b> tarefas feitas</span></div>
       <div class="ag-grade">
-        <div><p class="lbl">Linha do dia</p>${itens.length ? `<ul class="ag-tempo">${itens.map(linhaTempo).join("")}</ul>` : '<p class="vazio">Nada marcado com horário.</p>'}${avisoG}</div>
-        <div class="ag-lado"><div><p class="lbl">Para gravar</p>${GRAVAR}</div><div><p class="lbl">Tarefas</p>${TAREFAS}</div></div>
+        <div><p class="lbl">Compromissos</p>${itens.length ? `<ul class="ag-tempo">${itens.map(linhaTempo).join("")}</ul>` : '<p class="vazio">Nada marcado com horário.</p>'}${avisoG}</div>
+        <div class="planner"><p class="lbl">Checklist do dia</p>${PLANNER}</div>
       </div>`;
     ligarAgendaDia(caixa, d);
   }
@@ -1486,6 +1499,12 @@
           const novo = [...f].sort().slice(-120);
           await API.mudarTarefa(id, { feitas: novo }); t.feitas = novo;
         }
+        else if (acao === "gravei") {
+          const v = [...(S.videosHoje || []), ...(A.vidsPend || []), ...(A.vidsDia || [])].find((x) => x.id === id); if (!v) return;
+          const novo = v.status === "rascunho" ? "editado" : "rascunho";
+          await API.mudarVideo(id, { status: novo });
+          [S.videosHoje, A.vidsPend, A.vidsDia, S.videosDia].forEach((l) => (l || []).forEach((x) => { if (x.id === id) x.status = novo; }));
+        }
         else if (acao === "apagar") {
           const t = A.tarefas.find((x) => x.id === id);
           if (!confirm(t.repete && t.repete !== "nao" ? `Apagar "${t.titulo}" de todos os dias?` : `Apagar a tarefa "${t.titulo}"?`)) return;
@@ -1501,6 +1520,37 @@
       try { const n = await API.novaTarefa(x); A.tarefas.push(n); toast("Tarefa adicionada."); desenharAgendaDia(); }
       catch (er) { toast("Não consegui adicionar: " + traduz(er), true); }
     };
+  }
+
+  /* ---------- DESAFIO 80/20: renda de vídeo x live (comissão dos pedidos de afiliado) ---------- */
+  const DESAFIO_VIDEO = 80;   // meta: 80% da comissão vinda de vídeo, 20% de live
+  function cardDesafio() {
+    const ehLive = (p) => /live/i.test(p.tipo_conteudo || ""), ehVideo = (p) => /v[ií]deo|video/i.test(p.tipo_conteudo || "");
+    const val = S.pedidos.filter(valido); if (!val.some(ehLive) && !val.some(ehVideo)) return "";
+    const conta = (ps) => { const v = ps.filter(ehVideo).reduce((a, p) => a + p.c, 0), l = ps.filter(ehLive).reduce((a, p) => a + p.c, 0), t = v + l; return { v, l, t, pv: t ? v / t * 100 : 0 }; };
+    const ref = S.ultimo || hojeISO(), mes = ref.slice(0, 7), m = conta(val.filter((p) => p.mes === mes));
+    const meta = DESAFIO_VIDEO, alvoV = m.l * meta / (100 - meta), falta = Math.max(0, alvoV - m.v);
+    const [a, mm] = mes.split("-").map(Number), N = new Date(a, mm, 0).getDate(), restam = Math.max(1, N - +ref.slice(8, 10));
+    // semanas (segunda a domingo), as 8 últimas até o último dia com pedidos
+    const seg = (iso) => { const d = new Date(iso + "T12:00:00"), w = (d.getDay() + 6) % 7; return somaDias(iso, -w); };
+    const sem = []; for (let k = 7; k >= 0; k--) { const ini = somaDias(seg(ref), -7 * k), fim = somaDias(ini, 6); sem.push({ ini, ...conta(val.filter((p) => p.dia >= ini && p.dia <= fim)) }); }
+    let seq = 0; for (let k = sem.length - 1; k >= 0 && sem[k].t && sem[k].pv >= meta; k--) seq++;
+    const NIVEIS = [[0, "Dependente de live", "🔴"], [50, "Equilibrando", "🟠"], [65, "Quase lá", "🟡"], [meta, "Meta batida", "🏆"]];
+    const nivel = NIVEIS.filter(([min]) => m.pv >= min).pop(), prox = NIVEIS.find(([min]) => min > m.pv);
+    const mesAnt = conta(val.filter((p) => p.mes === somaDias(mes + "-01", -1).slice(0, 7)));
+    const dif = mesAnt.t ? m.pv - mesAnt.pv : null;
+    return `<div class="card desafio"><div class="card-topo"><h2>Desafio 80/20</h2><span class="sub">${meta}% da renda vindo de vídeo, ${100 - meta}% de live · ${MESES[mm - 1]}</span><span class="espaco"></span><span class="selo ${m.pv >= meta ? "sobe" : "novo"}">${nivel[2]} ${nivel[1]}</span></div>
+      <div class="ds-grade">
+        <div class="ds-placar">
+          <div class="ds-num"><b>${pct(m.pv, 0)}</b><small>da comissão veio de vídeo</small></div>
+          <div class="ds-barra" role="img" aria-label="Vídeo ${pct(m.pv, 0)}, live ${pct(100 - m.pv, 0)}, meta ${meta}%"><span class="ds-v" style="width:${m.pv}%"></span><span class="ds-l" style="width:${100 - m.pv}%"></span><i class="ds-meta" style="left:${meta}%"><em>meta ${meta}%</em></i></div>
+          <div class="ds-leg"><span><i class="ds-v"></i>Vídeo ${real(m.v)}</span><span><i class="ds-l"></i>Live ${real(m.l)}</span></div>
+          <p class="frase" style="margin-top:10px">${m.pv >= meta ? `<b>Você está na meta!</b> Para continuar, a live pode chegar a até ${real(m.v * (100 - meta) / meta)} de comissão no mês sem passar dos ${100 - meta}%.` : `<b>Faltam ${real(falta)} de comissão em vídeo</b> para chegar aos ${meta}% com a live de agora: ${real(falta / restam)} por dia nos ${restam} dias que restam do mês.${prox ? ` Próximo nível: <b>${prox[1]}</b> aos ${prox[0]}%.` : ""}`}${dif !== null ? ` Em ${MESES[(mm + 10) % 12]} foram ${pct(mesAnt.pv, 0)} de vídeo (${dif >= 0 ? "+" : ""}${pct(dif, 0)}).` : ""}</p>
+        </div>
+        <div class="ds-semanas"><p class="lbl">Últimas 8 semanas · ${seq ? `<b>${seq} ${seq === 1 ? "semana" : "semanas"} seguidas na meta 🔥</b>` : "sequência: 0"}</p>
+          <div class="ds-cols">${sem.map((w) => `<div class="ds-col${w.t && w.pv >= meta ? " ok" : ""}" title="Semana de ${dataBR(w.ini)}: vídeo ${real(w.v)}, live ${real(w.l)}"><span class="ds-pv">${w.t ? pct(w.pv, 0) : "—"}</span><span class="ds-tubo"><span style="height:${w.pv}%"></span><i style="bottom:${meta}%"></i></span><small>${dataBR(w.ini).slice(0, 5)}</small></div>`).join("")}</div>
+          <p class="frase">Conta só a comissão dos pedidos de vídeo e de live (vitrine fica de fora). A coluna fica marcada quando a semana bate ${meta}% de vídeo.</p></div>
+      </div></div>`;
   }
 
   async function telaHoje(el) {
@@ -1559,7 +1609,7 @@
           ${esgotados.length ? `<div class="esgotados"><p class="lbl">Esgotados · fora das sugestões</p>${esgotados.map((x) => `<span class="chip">${esc(x.nome)} <button class="link" type="button" data-acao="desfazer-esgotado" data-id="${esc(x.produto_id)}" aria-label="Voltar ${esc(x.nome)} para as sugestões">voltar</button></span>`).join("")}<p class="frase" style="margin-top:6px">Voltam sozinhos quando venderem de novo.</p></div>` : ""}</div>
       </div>`;
     // status de cada item do plano, pelo que já está na agenda de hoje (postado primeiro)
-    const naAg = new Map(), ordemSt = { postado: 0, agendado: 1, rascunho: 2 };
+    const naAg = new Map(), ordemSt = { postado: 0, agendado: 1, editado: 2, rascunho: 3 };
     [...vids].sort((a, b) => ordemSt[stEf(a)] - ordemSt[stEf(b)]).forEach((v) => { if (!naAg.has(v.produto)) naAg.set(v.produto, []); naAg.get(v.produto).push(stEf(v)); });
     const stPlano = (produto) => { const l = naAg.get(produto); return l && l.length ? l.shift() : ""; };
     const PLANO = `<div class="plano-hoje">
@@ -1579,7 +1629,7 @@
       glass: [KPIS, FAIXA, `<div class="grade g21">${GRAF}${CAT}</div>`, FOCO, `<div class="grade g2">${META}${CANAL}</div>`, LIVESH, PLANO, ESTRAT],
       neon: [KPIS, FAIXA, `<div class="grade g21">${GRAF}${CAT}</div>`, `<div class="grade g12 meta-neon">${META}${CANAL}</div>`, LIVESH, FOCO, PLANO, ESTRAT]
     };
-    el.innerHTML = `<div class="hoje hoje-${mod}">` + topo + '<div class="card agenda-dia" id="agendaDia"><p class="vazio">Carregando a agenda do dia...</p></div>' + (COMPOSICAO[mod] || COMPOSICAO.minimal).join("") + "</div>";
+    el.innerHTML = `<div class="hoje hoje-${mod}">` + topo + '<div class="card agenda-dia" id="agendaDia"><p class="vazio">Carregando a agenda do dia...</p></div>' + cardDesafio() + (COMPOSICAO[mod] || COMPOSICAO.minimal).join("") + "</div>";
     desenharAgendaDia().catch(() => { const c = $("#agendaDia"); if (c) c.innerHTML = '<p class="vazio">Não consegui montar a agenda do dia agora.</p>'; });
     const evr = $("#estratVer"); if (evr) evr.addEventListener("change", () => { S.estratVer = +evr.value || 0; irPara("hoje", true); });
   }
@@ -1804,7 +1854,7 @@
     if ((!v.data || v.data === hoje) && v.hora) { const d = new Date(), agora = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); if (v.hora.slice(0, 5) <= agora) return "postado"; }
     return "agendado";
   };
-  const linhaVideo = (v) => `<li><span class="hora">${v.hora ? v.hora.slice(0, 5) : "--:--"}</span><span class="prod" title="${esc(v.produto)}">${esc(v.produto)}${v.bloco ? `<small>${{ principal: "Principal", com_vendas: "Com vendas", teste: "Teste" }[v.bloco]}</small>` : ""}</span><button class="st st-${stEf(v)}" type="button" data-acao="status-video" data-id="${v.id}" title="${stEf(v) !== v.status ? "Já passou da hora agendada. Toque para mudar" : "Mudar status"}">${{ rascunho: "A gravar", agendado: "Agendado", postado: "Postado" }[stEf(v)]}</button><button class="x" type="button" data-acao="apagar-video" data-id="${v.id}" aria-label="Apagar">×</button></li>`;
+  const linhaVideo = (v) => `<li><span class="hora">${v.hora ? v.hora.slice(0, 5) : "--:--"}</span><span class="prod" title="${esc(v.produto)}">${esc(v.produto)}${v.bloco ? `<small>${{ principal: "Principal", com_vendas: "Com vendas", teste: "Teste" }[v.bloco]}</small>` : ""}</span><button class="st st-${stEf(v)}" type="button" data-acao="status-video" data-id="${v.id}" title="${stEf(v) !== v.status ? "Já passou da hora agendada. Toque para mudar" : "Mudar status"}">${{ rascunho: "A gravar", editado: "Gravado", agendado: "Agendado", postado: "Postado" }[stEf(v)]}</button><button class="x" type="button" data-acao="apagar-video" data-id="${v.id}" aria-label="Apagar">×</button></li>`;
   // ---------- Estratégia: pedido com os números do período para colar no Claude/ChatGPT, e a resposta salva no painel ----------
   const lerEstrategias = () => (Array.isArray(S.perfil && S.perfil.estrategias) ? S.perfil.estrategias : []);
   function pedidoEstrategia(dias) {
@@ -3361,7 +3411,7 @@ FALTA SABER: perguntas sobre o que eu preciso confirmar (ou "nada").`;
       else if (a === "sug-add") { const x = (S._sug || [])[+t.dataset.k]; if (x) { t.disabled = true; await lancarPlano(S.diaVideos, [x]); } }
       else if (a === "status-video") {
         const lista = S.tela === "videos" ? S.videosDia : S.videosHoje, v = lista.find((x) => x.id === id); if (!v) return;
-        const prox = { rascunho: "agendado", agendado: "postado", postado: "rascunho" }[stEf(v)];
+        const prox = { rascunho: "editado", editado: "agendado", agendado: "postado", postado: "rascunho" }[stEf(v)];
         await API.mudarVideo(id, { status: prox }); v.status = prox;
         const h = S.videosHoje.find((x) => x.id === id); if (h) h.status = prox;
         irPara(S.tela);

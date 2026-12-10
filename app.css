@@ -1006,3 +1006,53 @@ td.calor.ativo { outline: 2px solid var(--cafe); outline-offset: -2px; }
 .ag-como { margin-top: 12px; }
 .ag-como summary { cursor: pointer; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
 .ag-cals .ag-pub { color: var(--ambar); }
+
+/* Checklist do dia (planner) */
+.planner { display: flex; flex-direction: column; gap: 4px; }
+.pl-progresso { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 13px; color: var(--txt2, var(--muted)); }
+.pl-progresso b { color: var(--txt, var(--texto)); font-size: 15px; }
+.pl-progresso .canal-barra { height: 8px; }
+.pl-sec { margin-bottom: 14px; }
+.pl-sec .lbl { display: flex; justify-content: space-between; align-items: baseline; }
+.pl-sec .lbl span { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--txt2, var(--muted)); }
+.pl-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pl-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 12px; background: var(--lista-bg, var(--tint)); border-left: 4px solid transparent; }
+.pl-item.atrasada { border-left-color: var(--ambar); background: var(--ambar-bg); }
+.pl-item.atrasada small { color: var(--ambar); font-weight: 600; }
+.pl-item.feito b { text-decoration: line-through; color: var(--txt2, var(--muted)); }
+.pl-item.feito small { color: #3f9b74; }
+.pl-hora { font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; min-width: 40px; }
+.pl-hora:empty { display: none; }
+.pl-txt { flex: 1; min-width: 0; }
+.pl-txt b { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-txt small { font-size: 12px; color: var(--txt2, var(--muted)); }
+.st-editado { background: #e3f2ea; color: #1e6b45; }
+
+/* Desafio 80/20 */
+.desafio { margin-bottom: 18px; }
+.ds-grade { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.ds-num b { font-size: 40px; line-height: 1; font-weight: 800; color: var(--p-forte, var(--ouro)); }
+.ds-num small { display: block; color: var(--txt2, var(--muted)); font-size: 13px; margin-top: 4px; }
+.ds-barra { position: relative; display: flex; height: 16px; border-radius: 999px; overflow: visible; margin: 26px 0 8px; background: var(--barra-trilho, var(--tint)); }
+.ds-barra > span:first-child { border-radius: 999px 0 0 999px; }
+.ds-barra > span:nth-child(2) { border-radius: 0 999px 999px 0; }
+.ds-v { background: var(--p-principal, var(--ouro)); }
+.ds-l { background: #8e5bd9; }
+.ds-meta { position: absolute; top: -6px; bottom: -6px; width: 3px; margin-left: -1.5px; background: var(--txt, var(--texto)); border-radius: 2px; }
+.ds-meta em { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-style: normal; font-size: 11px; font-weight: 700; white-space: nowrap; padding-bottom: 2px; }
+.ds-leg { display: flex; gap: 16px; font-size: 13px; }
+.ds-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.ds-cols { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; align-items: end; }
+.ds-col { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: var(--txt2, var(--muted)); }
+.ds-pv { font-weight: 700; color: var(--txt, var(--texto)); }
+.ds-tubo { position: relative; width: 100%; max-width: 30px; height: 90px; border-radius: 8px; background: var(--barra-trilho, var(--tint)); overflow: hidden; display: flex; align-items: flex-end; }
+.ds-tubo > span { width: 100%; background: color-mix(in srgb, var(--p-principal, var(--ouro)) 45%, transparent); }
+.ds-col.ok .ds-tubo > span { background: var(--p-principal, var(--ouro)); }
+.ds-col.ok .ds-pv::after { content: " ✓"; color: #3f9b74; }
+.ds-tubo i { position: absolute; left: 0; right: 0; height: 2px; background: var(--txt, var(--texto)); opacity: .55; }
+@media (max-width: 1000px) { .ds-grade { grid-template-columns: 1fr; gap: 18px; } }
+.pl-vid { gap: 3px; max-height: 340px; overflow-y: auto; }
+.pl-vid .pl-item { padding: 6px 10px; }
+.pl-vid .pl-txt { display: flex; align-items: baseline; gap: 8px; }
+.pl-vid .pl-txt b { font-size: 13px; font-weight: 600; flex: 1; min-width: 0; }
+.pl-vid .pl-txt small { flex: none; font-size: 11.5px; }
